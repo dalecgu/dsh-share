@@ -323,14 +323,15 @@ describe('分享按钮运行时', () => {
     const footer = fixture.scroll.querySelector('[data-dsh-share-selection-footer]') as HTMLElement
     const selectAll = footer.querySelector<HTMLButtonElement>('[data-dsh-share-select-all]')
     const cancel = footer.querySelector<HTMLButtonElement>('[data-dsh-share-selection-cancel]')
-    const markdown = footer.querySelector<HTMLButtonElement>('[data-dsh-share-selection-download]')
+    const formats = [...footer.querySelectorAll<HTMLButtonElement>('[data-dsh-share-export-format]')]
     expect(selectAll?.ariaLabel).toBe('Select all')
     expect(selectAll?.textContent).toBe('Select all')
     expect(footer.querySelector('[data-dsh-share-selection-count]')?.textContent)
       .toBe('1 conversation group selected')
-    expect(cancel?.textContent).toBe('Cancel')
-    expect(markdown?.ariaLabel).toBe('Download')
-    expect(markdown?.querySelector('[data-dsh-share-label="compact"]')?.textContent).toBe('Download')
+    expect(cancel?.ariaLabel).toBe('Cancel')
+    expect(cancel?.title).toBe('Cancel')
+    expect(cancel?.querySelector('[data-dsh-share-icon="close"]')).not.toBeNull()
+    expect(formats.map(button => button.textContent)).toEqual(['Markdown', 'HTML'])
     expect([...fixture.scroll.querySelectorAll<HTMLButtonElement>('[data-dsh-share-turn-select]')]
       .every(button => button.ariaLabel === 'Unselect this conversation group')).toBe(true)
 
@@ -391,12 +392,18 @@ describe('分享按钮运行时', () => {
     const checkboxes = fixture.scroll.querySelectorAll<HTMLButtonElement>('[data-dsh-share-turn-select]')
     expect(checkboxes).toHaveLength(4)
     expect([...checkboxes].map(button => `${button.dataset.turnId}:${button.dataset.dshShareTurnSelectKind}`))
-      .toEqual(['1:question', '2:question', '1:answer', '2:answer'])
+      .toEqual(['1:question', '1:answer', '2:question', '2:answer'])
     expect([...checkboxes].every(button => button.getAttribute('aria-checked') === 'true')).toBe(true)
+    expect([...checkboxes].every(button => button.querySelector('[data-dsh-share-icon="check"]'))).toBe(true)
+    expect(checkboxes[0]?.querySelector('[data-dsh-share-icon="check"]')?.getAttribute('stroke')).toBe('#fff')
+    expect(fixture.scroll.querySelectorAll('[data-dsh-share-select-content][data-dsh-share-selected]'))
+      .toHaveLength(4)
     expect(fixture.column.querySelector(
-      '[data-chat-flow-kind="user"] > [data-dsh-share-select-region="question"] [data-dsh-share-turn-select]',
+      '[data-dsh-share-select-content="question"] > [data-dsh-share-turn-select][data-dsh-share-turn-select-kind="question"]',
     )).not.toBeNull()
-    expect(fixture.column.querySelectorAll('[data-dsh-share-select-region="answer"]')).toHaveLength(2)
+    expect(fixture.column.querySelectorAll(
+      '[data-dsh-share-select-content="answer"] > [data-dsh-share-turn-select][data-dsh-share-turn-select-kind="answer"]',
+    )).toHaveLength(2)
     expect(fixture.column.querySelectorAll('[data-dsh-share-select-content="question"]')).toHaveLength(2)
     expect(fixture.column.querySelectorAll('[data-dsh-share-select-content="answer"]')).toHaveLength(2)
     const firstQuestion = fixture.column.querySelector<HTMLElement>(
@@ -408,10 +415,9 @@ describe('分享按钮运行时', () => {
     expect(getComputedStyle(firstQuestion as HTMLElement).cursor).toBe('pointer')
     expect(getComputedStyle(firstQuestion?.querySelector('p') as HTMLElement).pointerEvents).toBe('none')
     expect(getComputedStyle(firstAnswer?.querySelector('article') as HTMLElement).pointerEvents).toBe('none')
-    expect(getComputedStyle(fixture.column.querySelector('[data-dsh-share-select-sticky]') as HTMLElement).position)
-      .toBe('sticky')
-    expect(getComputedStyle(fixture.column.querySelector('[data-dsh-share-select-sticky]') as HTMLElement).top)
-      .toBe('0px')
+    expect(getComputedStyle(checkboxes[0] as HTMLElement).position).toBe('absolute')
+    expect(getComputedStyle(fixture.column.querySelector('[data-dsh-share-select-anchor]') as HTMLElement).position)
+      .toBe('relative')
     expect(fixture.scroll.dataset.dshShareSelection).toBe('')
     expect(fixture.scroll.scrollTop).toBe(128)
     expect(getComputedStyle(fixture.root.querySelector('[data-composer-seat]') as HTMLElement).visibility).toBe('hidden')
@@ -422,19 +428,55 @@ describe('分享按钮运行时', () => {
     expect(footer.textContent).toContain('全选')
     expect(footer.textContent).toContain('已选择 2 组对话')
     expect(getComputedStyle(footer).height).toBe('66px')
-    const markdown = footer.querySelector<HTMLButtonElement>('[data-dsh-share-selection-download]')
-    expect(markdown?.ariaLabel).toBe('下载')
-    expect(markdown?.querySelector('[data-dsh-share-label="wide"]')?.textContent).toBe('下载')
-    expect(markdown?.querySelector('[data-dsh-share-label="compact"]')?.textContent).toBe('下载')
-    // 底栏不再有「生成图片」按钮；下载组是最后一个控件，整体靠右。
+    const cancel = footer.querySelector<HTMLButtonElement>('[data-dsh-share-selection-cancel]')
+    const formats = [...footer.querySelectorAll<HTMLButtonElement>('[data-dsh-share-export-format]')]
+    expect(formats.map(button => button.textContent)).toEqual(['Markdown', 'HTML'])
+    // 底栏不再有「生成图片」按钮、格式菜单和单独的下载按钮；取消是最右侧控件。
     expect(footer.querySelector('[data-dsh-share-selection-create]')).toBeNull()
+    expect(footer.querySelector('[data-dsh-share-selection-download]')).toBeNull()
+    expect(footer.querySelector('[data-dsh-share-format-trigger]')).toBeNull()
     const hideProcess = footer.querySelector<HTMLElement>('[data-dsh-share-selection-hide-process]')
-    const downloadGroup = footer.querySelector<HTMLElement>('[data-dsh-share-download-group]')
-    expect(hideProcess?.nextElementSibling).toBe(downloadGroup)
-    expect(downloadGroup?.lastElementChild).toBe(markdown)
-    expect(getComputedStyle(downloadGroup as HTMLElement).marginLeft).toBe('auto')
+    const exportGroup = footer.querySelector<HTMLElement>('[data-dsh-share-export-group]')
+    expect(hideProcess?.nextElementSibling).toBe(exportGroup)
+    expect(exportGroup?.lastElementChild).toBe(formats[1])
+    expect(exportGroup?.nextElementSibling).toBe(cancel)
+    expect(cancel?.querySelector('[data-dsh-share-icon="close"]')).not.toBeNull()
+    expect(getComputedStyle(exportGroup as HTMLElement).marginLeft).toBe('auto')
     expect(ShareAction(actionProps(runtime)).type).toBe(Tooltip)
     expect(ShareConversationAction(headerProps(runtime)).type).toBe(Fragment)
+
+    runtime.dispose()
+  })
+
+  it('选中态底色跟随勾选联动，最右侧 X 按钮退出选择', () => {
+    const fixture = createConversation()
+    addTurn(fixture, 'first', 1)
+    addTurn(fixture, 'second', 2)
+    const runtime = createShareRuntime(document)
+    clickHeaderShare(runtime, fixture.source)
+
+    const selected = (): string[] => [...fixture.scroll.querySelectorAll<HTMLElement>(
+      '[data-dsh-share-select-content][data-dsh-share-selected]',
+    )].map(content => `${content.dataset.dshShareSelectTurnId}:${content.dataset.dshShareSelectContent}`)
+    expect(selected()).toEqual(['1:question', '1:answer', '2:question', '2:answer'])
+
+    ;(fixture.scroll.querySelector('[data-turn-id="1"]') as HTMLButtonElement).click()
+    expect(selected()).toEqual(['2:question', '2:answer'])
+    expect(fixture.scroll.querySelector('[data-dsh-share-turn-select][data-turn-id="1"]')
+      ?.getAttribute('aria-checked')).toBe('false')
+
+    const footer = fixture.scroll.querySelector('[data-dsh-share-selection-footer]') as HTMLElement
+    const inner = footer.querySelector('[data-dsh-share-selection-footer-inner]') as HTMLElement
+    const cancel = inner.querySelector<HTMLButtonElement>('[data-dsh-share-selection-cancel]')!
+    expect(cancel.querySelector('[data-dsh-share-icon="close"]')).not.toBeNull()
+    expect(cancel.textContent).toBe('')
+    expect(cancel.ariaLabel).toBe('取消')
+    // 末尾只剩绝对定位的状态提示，取消是最后一个可见操作控件。
+    expect(cancel.nextElementSibling?.getAttribute('data-dsh-share-html-status')).toBe('')
+    cancel.click()
+    expect(fixture.scroll.querySelector('[data-dsh-share-selection-footer]')).toBeNull()
+    expect(fixture.scroll.querySelector('[data-dsh-share-select-content][data-dsh-share-selected]')).toBeNull()
+    expect(fixture.scroll.querySelector('[data-dsh-share-selected]')).toBeNull()
 
     runtime.dispose()
   })
@@ -490,21 +532,18 @@ describe('分享按钮运行时', () => {
     parts[0]!.before(group)
     group.querySelector('[data-step-process-content]')!.append(...parts.slice(0, 2))
     const response = parts[2]!
-    vi.spyOn(fixture.column, 'getBoundingClientRect').mockReturnValue({ top: 10 } as DOMRect)
-    vi.spyOn(group, 'getBoundingClientRect').mockReturnValue({ top: 50 } as DOMRect)
-    vi.spyOn(response, 'getBoundingClientRect').mockReturnValue({ bottom: 250 } as DOMRect)
     const runtime = createShareRuntime(document)
     try {
       clickHeaderShare(runtime, fixture.source)
       const pair = fixture.scroll.querySelectorAll<HTMLButtonElement>('[data-dsh-share-turn-select]')
-      const region = fixture.column.querySelector<HTMLElement>(':scope > [data-dsh-share-select-region="answer"]')
       expect(pair).toHaveLength(2)
-      expect(region?.style.top).toBe('40px')
-      expect(region?.style.height).toBe('200px')
+      expect(parts[0]?.querySelector(
+        ':scope > [data-dsh-share-turn-select][data-dsh-share-turn-select-kind="answer"]',
+      )).not.toBeNull()
       expect(fixture.scroll.querySelectorAll('[data-dsh-share-select-content="answer"]')).toHaveLength(3)
       // 分组开关保持原有交互，不把分组标题当作导出内容或可选正文。
       const headerClick = new MouseEvent('click', { bubbles: true, cancelable: true })
-      group.querySelector('button')!.dispatchEvent(headerClick)
+      group.querySelector('[data-process-toggle]')!.dispatchEvent(headerClick)
       expect(headerClick.defaultPrevented).toBe(false)
       expect(runtime.selectionFor('session-1').getSnapshot().count).toBe(1)
       response.querySelector('p')!.click()
@@ -520,7 +559,7 @@ describe('分享按钮运行时', () => {
       }
       runtime.cancelSelection('session-1')
       expect(fixture.scroll.querySelector('[data-dsh-share-select-content]')).toBeNull()
-      expect(fixture.scroll.querySelector('[data-dsh-share-select-region]')).toBeNull()
+      expect(fixture.scroll.querySelector('[data-dsh-share-turn-select]')).toBeNull()
       expect(fixture.scroll.querySelector('[data-dsh-share-select-range-root]')).toBeNull()
       expect(group.querySelectorAll('[data-chat-flow-kind]')).toHaveLength(2)
     } finally {
@@ -562,7 +601,7 @@ describe('分享按钮运行时', () => {
     )
     const first = firstPair[1]
     const selectAll = fixture.scroll.querySelector<HTMLButtonElement>('[data-dsh-share-select-all]')
-    const markdown = fixture.scroll.querySelector<HTMLButtonElement>('[data-dsh-share-selection-download]')
+    const formats = fixture.scroll.querySelectorAll<HTMLButtonElement>('[data-dsh-share-export-format]')
     first?.click()
     expect(runtime.selectionFor('session-1').getSnapshot()).toMatchObject({
       allSelected: false,
@@ -582,7 +621,7 @@ describe('分享按钮运行时', () => {
       allSelected: false,
       count: 0,
     })
-    expect(markdown?.disabled).toBe(true)
+    expect([...formats].every(button => button.disabled)).toBe(true)
 
     runtime.dispose()
   })
@@ -609,7 +648,7 @@ describe('分享按钮运行时', () => {
       '[data-dsh-share-selection-hide-process-input]',
     )!
     const download = fixture.scroll.querySelector<HTMLButtonElement>(
-      '[data-dsh-share-selection-download]',
+      '[data-dsh-share-export-format="markdown"]',
     )!
     // 默认勾选：导出默认不展示过程。
     expect(toggle.checked).toBe(true)
@@ -643,7 +682,7 @@ describe('分享按钮运行时', () => {
     window.localStorage.clear()
   })
 
-  it('按轮次生成不连续问答组，并可下载同一内容的 Markdown', async () => {
+  it('按轮次生成不连续问答组，两个格式按钮各自直接导出对应文件', async () => {
     const createdBlobs: Blob[] = []
     Object.defineProperty(URL, 'createObjectURL', {
       configurable: true,
@@ -674,24 +713,94 @@ describe('分享按钮运行时', () => {
     ;(fixture.scroll.querySelector('[data-turn-id="3"]') as HTMLButtonElement).click()
 
     const markdownButton = fixture.scroll.querySelector(
-      '[data-dsh-share-selection-download]',
+      '[data-dsh-share-export-format="markdown"]',
+    ) as HTMLButtonElement
+    const htmlButton = fixture.scroll.querySelector(
+      '[data-dsh-share-export-format="html"]',
     ) as HTMLButtonElement
     expect(markdownButton.disabled).toBe(false)
     markdownButton.click()
     expect(createdBlobs.some(blob => blob.type.startsWith('text/markdown'))).toBe(true)
     expect(downloadedFilename).toBe('dsh-测试对话.md')
 
-    await vi.waitFor(() => expect(fixture.scroll.querySelector('[data-dsh-share-format-trigger]')).not.toBeNull())
-    fixture.scroll.querySelector<HTMLButtonElement>('[data-dsh-share-format-trigger]')!.click()
-    await vi.waitFor(() => expect(document.querySelector('[role="menu"]')).not.toBeNull())
-    const htmlOption = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent?.includes('HTML'))!
-    htmlOption.click()
-    await vi.waitFor(() => expect(fixture.scroll.querySelector('[data-dsh-share-format-trigger]')!.textContent).toBe('HTML'))
-    markdownButton.click()
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+    htmlButton.click()
     expect(markdownButton.disabled).toBe(true)
+    expect(htmlButton.disabled).toBe(true)
     await vi.waitFor(() => expect(downloadedFilename).toBe('dsh-测试对话.html'))
     expect(createdBlobs.some(blob => blob.type.startsWith('text/html'))).toBe(true)
     expect(markdownButton.disabled).toBe(false)
+    expect(htmlButton.disabled).toBe(false)
+
+    runtime.dispose()
+  })
+
+  it('滚动分页卸载轮次后清理残留选择框，不累积多余的框', async () => {
+    const fixture = createConversation()
+    addTurn(fixture, 'first', 1)
+    addTurn(fixture, 'second', 2)
+    const runtime = createShareRuntime(document)
+    clickHeaderShare(runtime, fixture.source)
+    const boxes = () => fixture.scroll.querySelectorAll('[data-dsh-share-turn-select]')
+    expect(boxes()).toHaveLength(4)
+
+    // 宿主分页卸载第二轮的内容节点；回答侧选框挂在共享容器上，不会随之消失。
+    const tail = fixture.column.querySelector('[data-turn-tail="2"]')!
+      .closest('[data-chat-flow-kind="turn-tail"]')!
+    const removed: Element[] = []
+    let node: Element | null = tail
+    while (node) {
+      removed.unshift(node)
+      if ((node as HTMLElement).dataset.chatFlowKind === 'user') break
+      node = node.previousElementSibling
+    }
+    for (const element of removed) element.remove()
+
+    await vi.waitFor(() => expect(runtime.selectionFor('session-1').getSnapshot().total).toBe(1))
+    expect(boxes()).toHaveLength(2)
+    expect(fixture.scroll.querySelectorAll(
+      '[data-dsh-share-turn-select][data-dsh-share-turn-select-kind="answer"]',
+    )).toHaveLength(1)
+
+    // 内容滚回来重新挂载时仍只保留一轮一份选框。
+    addTurn(fixture, 'second-again', 2)
+    await vi.waitFor(() => expect(runtime.selectionFor('session-1').getSnapshot().total).toBe(2))
+    expect(boxes()).toHaveLength(4)
+    expect(fixture.scroll.querySelectorAll(
+      '[data-dsh-share-turn-select][data-dsh-share-turn-select-kind="answer"]',
+    )).toHaveLength(2)
+
+    runtime.dispose()
+  })
+
+  it('单轮分享后向上加载历史，选择框始终一对一挂在内容节点内', async () => {
+    const fixture = createConversation()
+    addTurn(fixture, 'first', 1)
+    addTurn(fixture, 'second', 2)
+    const last = addTurn(fixture, 'third', 3)
+    const runtime = createShareRuntime(document)
+    triggerShareAction(last, runtime, 'message-3')
+    const buttons = () => [...fixture.scroll.querySelectorAll<HTMLButtonElement>('[data-dsh-share-turn-select]')]
+    expect(buttons()).toHaveLength(6)
+    expect(buttons().filter(button => button.getAttribute('aria-checked') === 'true')).toHaveLength(2)
+
+    // 宿主 React 重排时把按钮移出内容节点，对账应清掉这个孤立按钮。
+    const stray = buttons()[0]!
+    fixture.column.append(stray)
+    await vi.waitFor(() => expect(stray.isConnected).toBe(false))
+
+    // 向上滚动加载更早一轮，在内容顶部插入新轮次。
+    const earlier = document.createElement('div')
+    earlier.innerHTML = `
+      <div data-chat-flow-kind="user"><div data-time-hover-root><p>问题 0</p><div><button>复制</button></div></div></div>
+      <div data-chat-flow-kind="assistant-step"><article><p>回答 0</p></article></div>
+      <div data-chat-flow-kind="turn-tail"><div data-turn-tail="0"><div><button>复制</button><button>分支</button><span>1 秒</span></div></div></div>`
+    fixture.column.prepend(...earlier.children)
+    await vi.waitFor(() => expect(runtime.selectionFor('session-1').getSnapshot().total).toBe(4))
+    expect(buttons()).toHaveLength(8)
+    expect(buttons().every(button => button.parentElement?.hasAttribute('data-dsh-share-select-content')))
+      .toBe(true)
+    expect(buttons().filter(button => button.getAttribute('aria-checked') === 'true')).toHaveLength(2)
 
     runtime.dispose()
   })
@@ -821,7 +930,7 @@ describe('分享按钮运行时', () => {
     expect(toggle().checked).toBe(true)
     toggle().click()
     expect(toggle().checked).toBe(false)
-    ;(fixture.scroll.querySelector('[data-dsh-share-selection-download]') as HTMLButtonElement).click()
+    ;(fixture.scroll.querySelector('[data-dsh-share-export-format="markdown"]') as HTMLButtonElement).click()
     await vi.waitFor(() => expect(exported).not.toBe(''))
     expect(exported).toContain('Think 中间步骤')
     expect(exported).toContain('Bash')
@@ -829,7 +938,7 @@ describe('分享按钮运行时', () => {
     exported = ''
     toggle().click()
     expect(toggle().checked).toBe(true)
-    ;(fixture.scroll.querySelector('[data-dsh-share-selection-download]') as HTMLButtonElement).click()
+    ;(fixture.scroll.querySelector('[data-dsh-share-export-format="markdown"]') as HTMLButtonElement).click()
     await vi.waitFor(() => expect(exported).not.toBe(''))
     expect(exported).toContain('最终回答 clean')
     expect(exported).not.toContain('Think')

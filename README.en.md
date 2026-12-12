@@ -13,8 +13,9 @@ Multi-select Q&As with the same interaction and experience as the DeepSeek web a
 - Enters Q&A selection from the top-right action, with all groups selected by default
 - The share action below any turn opens the same selection mode with only that Q&A preselected
 - Shows linked checkboxes beside both the question and answer, lets you click content to select a group, and supports non-contiguous selection
-- Keeps a checkbox visible while scrolling through long content, then lets it leave at that question or answer's boundary
-- Choose Markdown or HTML from the format menu at the right of the bottom bar, then download
+- Selected checkboxes show a checkmark and the whole Q&A group gets a tinted background; the X button at the far right exits selection
+- Keeps each checkbox fixed at the start of its question or answer instead of drifting into the middle of long content
+- Click the Markdown or HTML button at the right of the bottom bar to export that format directly
 - Downloads use `dsh-conversation title`; invalid filename characters are sanitized, long titles are shortened, and a timestamp is used when no title is available
 - HTML uses a lightweight conversation layout, user bubbles, and core official Markdown styling, preserving available theme color snapshots. Text, code, and tables work offline; images and emoji are embedded where possible, with placeholders for unavailable images. Host scripts, interactive controls, and internal identifiers are excluded. Non-raster images such as SVG are not embedded
 - Preserves Markdown, code blocks, tables, images, and tool call summaries

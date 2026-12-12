@@ -81,35 +81,27 @@ div:has([data-dsh-share-button]) > span { order: 2; }
 [data-conversation-scroll][data-dsh-share-selection] [data-dsh-share-select-content] {
   cursor: pointer !important;
 }
+/* 选中整组问答时铺一层浅品牌色；外扩只占宿主最小行距（4px）的一半，不越过组边界。 */
+[data-conversation-scroll][data-dsh-share-selection] {
+  --dsh-share-selected-bg: rgba(77, 107, 254, .10);
+  /* 平台的 brand-primary 是近黑/近白前景色，强调色要用 -new-colorprimary-new-color。 */
+  --dsh-share-accent: var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4176e6);
+}
+body[data-ds-dark-theme] [data-conversation-scroll][data-dsh-share-selection] {
+  --dsh-share-selected-bg: rgba(77, 107, 254, .20);
+}
 [data-conversation-scroll][data-dsh-share-selection]
-  [data-dsh-share-select-content] > :not([data-dsh-share-select-region]),
+  [data-dsh-share-select-content][data-dsh-share-selected] {
+  background-color: var(--dsh-share-selected-bg);
+  border-radius: var(--dsw-radius-md, 8px);
+  box-shadow: 0 0 0 2px var(--dsh-share-selected-bg);
+}
 [data-conversation-scroll][data-dsh-share-selection]
-  [data-dsh-share-select-content] > :not([data-dsh-share-select-region]) * {
+  [data-dsh-share-select-content] > :not([data-dsh-share-turn-select]),
+[data-conversation-scroll][data-dsh-share-selection]
+  [data-dsh-share-select-content] > :not([data-dsh-share-turn-select]) * {
   cursor: pointer !important;
   pointer-events: none !important;
-}
-[data-dsh-share-select-region="question"] {
-  height: 44px;
-  margin-bottom: -44px;
-  pointer-events: none;
-  position: sticky;
-  top: 0;
-  width: 0;
-  z-index: 2;
-}
-[data-dsh-share-select-region="answer"] {
-  left: 0;
-  pointer-events: none;
-  position: absolute;
-  right: 0;
-  z-index: 2;
-}
-[data-dsh-share-select-sticky] {
-  height: 44px;
-  pointer-events: none;
-  position: sticky;
-  top: 0;
-  width: 0;
 }
 [data-dsh-share-turn-select] {
   align-items: center;
@@ -143,21 +135,21 @@ div:has([data-dsh-share-button]) > span { order: 2; }
 }
 [data-dsh-share-turn-select][aria-checked="true"] [data-dsh-share-turn-select-box],
 [data-dsh-share-select-all][aria-checked="true"] [data-dsh-share-select-all-box] {
-  background: var(--dsw-alias-brand-primary, #4d6bfe);
-  border-color: var(--dsw-alias-brand-primary, #4d6bfe);
+  background: var(--dsh-share-accent);
+  border-color: var(--dsh-share-accent);
 }
-[data-dsh-share-turn-select][aria-checked="true"] [data-dsh-share-turn-select-box]::after,
-[data-dsh-share-select-all][aria-checked="true"] [data-dsh-share-select-all-box]::after {
-  border-bottom: 1.8px solid #fff;
-  border-right: 1.8px solid #fff;
-  content: '';
-  height: 8px;
-  transform: rotate(45deg) translate(-1px, -1px);
-  width: 4px;
+[data-dsh-share-turn-select-box] svg,
+[data-dsh-share-select-all-box] svg {
+  display: block;
+  visibility: hidden;
+}
+[data-dsh-share-turn-select][aria-checked="true"] [data-dsh-share-turn-select-box] svg,
+[data-dsh-share-select-all][aria-checked="true"] [data-dsh-share-select-all-box] svg {
+  visibility: visible;
 }
 [data-dsh-share-turn-select]:focus-visible [data-dsh-share-turn-select-box],
 [data-dsh-share-select-all]:focus-visible [data-dsh-share-select-all-box] {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-brand-primary, #4d6bfe));
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsh-share-accent));
   outline-offset: 2px;
 }
 [data-dsh-share-selection-footer] {
@@ -207,9 +199,7 @@ div:has([data-dsh-share-button]) > span { order: 2; }
   font-size: 14px;
   line-height: 22px;
 }
-[data-dsh-share-selection-cancel],
-[data-dsh-share-selection-download],
-[data-dsh-share-format-trigger] {
+[data-dsh-share-export-format] {
   appearance: none;
   border-radius: var(--dsw-radius-md, 8px);
   cursor: pointer;
@@ -220,17 +210,28 @@ div:has([data-dsh-share-button]) > span { order: 2; }
   padding: 6px 18px;
   white-space: nowrap;
 }
-[data-dsh-share-selection-cancel],
-[data-dsh-share-selection-download],
-[data-dsh-share-format-trigger] {
+[data-dsh-share-selection-cancel] {
+  align-items: center;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: var(--dsw-radius-md, 8px);
+  color: var(--dsw-alias-label-secondary, currentColor);
+  cursor: pointer;
+  display: inline-flex;
+  flex: none;
+  height: 36px;
+  justify-content: center;
+  padding: 0;
+  width: 36px;
+}
+[data-dsh-share-selection-cancel] svg { height: 16px; width: 16px; }
+[data-dsh-share-export-format] {
   background: transparent;
   border: 1px solid var(--dsw-alias-border-l1, rgba(127, 127, 127, .4));
   color: var(--dsw-alias-label-primary, currentColor);
 }
-[data-dsh-share-selection-cancel] {
-  min-width: 72px;
-}
-[data-dsh-share-download-group] { display: inline-flex; align-items: center; margin-left: auto; }
+[data-dsh-share-export-group] { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
 [data-dsh-share-selection-hide-process] {
   align-items: center;
   color: var(--dsw-alias-label-secondary, currentColor);
@@ -242,30 +243,15 @@ div:has([data-dsh-share-button]) > span { order: 2; }
   white-space: nowrap;
 }
 [data-dsh-share-selection-hide-process] input {
-  accent-color: var(--dsw-alias-brand-primary, #4d6bfe);
+  accent-color: var(--dsh-share-accent);
   cursor: pointer;
   height: 15px;
   margin: 0;
   width: 15px;
 }
-/* 组内左侧是格式菜单、右侧是下载：贴合的边去掉圆角并共用一条描边。 */
-[data-dsh-share-format-trigger] {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-start-end-radius: 0;
-  border-end-end-radius: 0;
-}
-[data-dsh-share-download-group] [data-dsh-share-selection-download] {
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
-  margin-left: -1px;
-}
 [data-dsh-share-selection-cancel]:hover,
-[data-dsh-share-format-trigger]:hover:not(:disabled),
-[data-dsh-share-selection-download]:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, .12)); }
-[data-dsh-share-selection-download]:disabled,
-[data-dsh-share-format-trigger]:disabled { cursor: not-allowed; opacity: .45; }
+[data-dsh-share-export-format]:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, .12)); }
+[data-dsh-share-export-format]:disabled { cursor: not-allowed; opacity: .45; }
 [data-dsh-share-html-status]:empty { display: none; }
 [data-dsh-share-html-status]:not(:empty) {
   position: absolute;
@@ -277,18 +263,17 @@ div:has([data-dsh-share-button]) > span { order: 2; }
   background: var(--dsw-alias-bg-base, var(--dsh-share-panel-base, #fff));
   color: var(--dsw-alias-label-secondary, #68707c);
 }
-[data-dsh-share-label="compact"] { display: none; }
 @media (max-width: 720px) {
   [data-dsh-share-selection-footer] {
     height: 148px;
     margin-top: -148px;
     padding: 10px 0;
   }
-  /* 窄屏改为两列网格：计数与过程开关占上行，取消与下载组占下行并按右对齐。 */
+  /* 窄屏改为三列网格：操作行右侧依次是格式按钮和最右的取消。 */
   [data-dsh-share-selection-footer-inner] {
     display: grid;
     gap: 8px;
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-rows: repeat(2, 36px) auto;
     width: calc(100% - 32px);
   }
@@ -300,7 +285,7 @@ div:has([data-dsh-share-button]) > span { order: 2; }
   [data-dsh-share-selection-divider] { display: none; }
   [data-dsh-share-selection-count] {
     font-size: 13px;
-    grid-column: 2;
+    grid-column: 2 / 4;
     grid-row: 1;
     overflow: hidden;
     text-align: right;
@@ -308,33 +293,26 @@ div:has([data-dsh-share-button]) > span { order: 2; }
     white-space: nowrap;
   }
   [data-dsh-share-selection-hide-process] {
-    grid-column: 1 / 3;
+    grid-column: 1 / 4;
     grid-row: 3;
     justify-self: start;
   }
-  [data-dsh-share-selection-cancel],
-  [data-dsh-share-selection-download],
-  [data-dsh-share-format-trigger] {
+  [data-dsh-share-export-format] {
     font-size: 13px;
-    grid-row: 2;
-    min-width: 0;
     padding-inline: 6px;
   }
-  [data-dsh-share-selection-cancel] {
-    grid-column: 1;
-    justify-self: start;
-  }
-  /* 下载组贴右下角：靠第二列末端对齐。 */
-  [data-dsh-share-download-group] {
+  /* 格式按钮组贴第二列末端，取消按钮独占最右列。 */
+  [data-dsh-share-export-group] {
     grid-column: 2;
     grid-row: 2;
     justify-self: end;
     margin-left: 0;
     min-width: 0;
   }
-  [data-dsh-share-download-group] > span { min-width: 0; }
-  [data-dsh-share-format-trigger] { font-size: 12px; }
-  [data-dsh-share-label="wide"] { display: none; }
-  [data-dsh-share-label="compact"] { display: inline; }
+  [data-dsh-share-selection-cancel] {
+    grid-column: 3;
+    grid-row: 2;
+    justify-self: end;
+  }
 }
 `

@@ -30,6 +30,31 @@ describe('导出界面主题契约', () => {
 
   it('勾选框沿用宿主品牌色，不写死颜色', () => {
     const input = declarations('[data-dsh-share-selection-hide-process] input')
-    expect(input).toContain('accent-color: var(--dsw-alias-brand-primary')
+    expect(input).toContain('accent-color: var(--dsh-share-accent)')
+  })
+
+  it('选中态用平台强调色，避免近白前景色造成白底白勾', () => {
+    expect(STYLE_TEXT).toContain(
+      '--dsh-share-accent: var(--dsw-alias-brand-primary-new-colorprimary-new-color, #4176e6)',
+    )
+    expect(STYLE_TEXT).toContain('background: var(--dsh-share-accent);\n  border-color: var(--dsh-share-accent);')
+    expect(STYLE_TEXT).not.toContain('background: var(--dsw-alias-brand-primary,')
+  })
+
+  it('选中态使用可见对勾图标和整组底色标记', () => {
+    expect(STYLE_TEXT).toContain(
+      '[data-dsh-share-turn-select][aria-checked="true"] [data-dsh-share-turn-select-box] svg',
+    )
+    expect(STYLE_TEXT).toContain('[data-dsh-share-select-content][data-dsh-share-selected]')
+    expect(STYLE_TEXT).toContain('--dsh-share-selected-bg')
+    expect(STYLE_TEXT).toContain('box-shadow: 0 0 0 2px var(--dsh-share-selected-bg)')
+    expect(STYLE_TEXT).not.toContain('select-box]::after')
+  })
+
+  it('选择框挂在内容节点内，不使用共享容器或吸顶定位', () => {
+    expect(STYLE_TEXT).not.toContain('[data-dsh-share-select-region')
+    expect(STYLE_TEXT).not.toContain('[data-dsh-share-select-sticky]')
+    expect(declarations('[data-dsh-share-turn-select]')).toContain('position: absolute')
+    expect(STYLE_TEXT).toContain('[data-dsh-share-select-content] > :not([data-dsh-share-turn-select])')
   })
 })

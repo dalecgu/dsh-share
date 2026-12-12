@@ -12,10 +12,11 @@ import {
 import { getDocumentLocale, t, type ShareLocale } from './i18n.ts'
 import { createShareMarkdown } from './markdown.ts'
 import { createShareHtml } from './html.ts'
-import { mountDownloadFormat, type DownloadFormat } from './download-format.ts'
 import { downloadMarkdownFile, downloadHtmlFile } from './download.ts'
 import { loadShareSettings, saveShareSettings, type ShareSettings } from './settings.ts'
 import { STYLE_ID, STYLE_TEXT } from './styles.ts'
+
+type ExportFormat = 'markdown' | 'html'
 
 export interface InstallOptions {
   getLocale?: () => ShareLocale
@@ -31,7 +32,6 @@ export interface ShareSelectionSnapshot {
 }
 
 interface SelectableTurn {
-  answerAnchors: HTMLElement[]
   content: TurnContent
   id: string
   questionAnchor: HTMLElement
@@ -43,7 +43,6 @@ interface SessionSelection extends ObservableSnapshot<ShareSelectionSnapshot> {
   available: Map<string, SelectableTurn>
   contentClickHandler?: EventListener
   footer?: HTMLElement
-  downloadFormat?: ReturnType<typeof mountDownloadFormat>
   listeners: Set<() => void>
   observer?: MutationObserver
   refreshScheduled: boolean
@@ -72,9 +71,6 @@ function selectableTurns(root: ParentNode): SelectableTurn[] {
     const questionAnchor = content.prompts[0]
     if (!questionAnchor || content.answers.length === 0) continue
     turns.push({
-      answerAnchors: [...new Set(content.answers.map(answer =>
-        answer.closest<HTMLElement>('[data-step-process]') ?? answer,
-      ))],
       content,
       id: String(turn),
       questionAnchor,
@@ -86,7 +82,7 @@ function selectableTurns(root: ParentNode): SelectableTurn[] {
 
 const SELECTION_OWNED_SELECTOR = [
   '[data-dsh-share-selection-footer]',
-  '[data-dsh-share-select-region]',
+  '[data-dsh-share-turn-select]',
 ].join(',')
 
 function isSelectionOwnedNode(node: Node): boolean {
@@ -94,11 +90,13 @@ function isSelectionOwnedNode(node: Node): boolean {
   return Boolean(element?.matches(SELECTION_OWNED_SELECTOR) || element?.closest(SELECTION_OWNED_SELECTOR))
 }
 
-/** 插件自己的 footer、勾选框和文案更新不应再次触发整轮扫描。 */
+/** 按钮被宿主移出/移入内容节点时必须重新对账，其余自有节点变化不触发整轮扫描。 */
 function mutationNeedsSelectionRefresh(record: MutationRecord): boolean {
   if (isSelectionOwnedNode(record.target)) return false
   const changedNodes = [...record.addedNodes, ...record.removedNodes]
-  return changedNodes.length === 0 || changedNodes.some(node => !isSelectionOwnedNode(node))
+  return changedNodes.length === 0 || changedNodes.some(node =>
+    !isSelectionOwnedNode(node)
+    || (node instanceof Element && node.matches('[data-dsh-share-turn-select]')))
 }
 
 function makeButton(document: Document, dataName: string): HTMLButtonElement {
@@ -108,32 +106,24 @@ function makeButton(document: Document, dataName: string): HTMLButtonElement {
   return button
 }
 
-function appendResponsiveLabel(
-  document: Document,
-  button: HTMLButtonElement,
-  wide: string,
-  compact: string,
-): void {
-  const wideLabel = document.createElement('span')
-  wideLabel.dataset.dshShareLabel = 'wide'
-  wideLabel.textContent = wide
-  const compactLabel = document.createElement('span')
-  compactLabel.dataset.dshShareLabel = 'compact'
-  compactLabel.textContent = compact
-  button.ariaLabel = wide
-  button.append(wideLabel, compactLabel)
-}
-
-function updateResponsiveLabel(
-  button: HTMLButtonElement,
-  wide: string,
-  compact: string,
-): void {
-  if (button.ariaLabel !== wide) button.ariaLabel = wide
-  const wideLabel = button.querySelector<HTMLElement>('[data-dsh-share-label="wide"]')
-  const compactLabel = button.querySelector<HTMLElement>('[data-dsh-share-label="compact"]')
-  if (wideLabel && wideLabel.textContent !== wide) wideLabel.textContent = wide
-  if (compactLabel && compactLabel.textContent !== compact) compactLabel.textContent = compact
+/** 对勾固定白色以压在强调色实底上；取消图标跟随按钮前景色。 */
+function createIcon(document: Document, kind: 'check' | 'close', size: number): SVGSVGElement {
+  const namespace = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(namespace, 'svg')
+  svg.setAttribute('viewBox', '0 0 16 16')
+  svg.setAttribute('width', String(size))
+  svg.setAttribute('height', String(size))
+  svg.setAttribute('fill', 'none')
+  svg.setAttribute('stroke', kind === 'check' ? '#fff' : 'currentColor')
+  svg.setAttribute('stroke-width', '2')
+  svg.setAttribute('stroke-linecap', 'round')
+  svg.setAttribute('stroke-linejoin', 'round')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('data-dsh-share-icon', kind)
+  const path = document.createElementNS(namespace, 'path')
+  path.setAttribute('d', kind === 'check' ? 'M3 8.5 6.5 12 13 4.5' : 'M4 4 12 12 M12 4 4 12')
+  svg.append(path)
+  return svg
 }
 
 export function createShareRuntime(document: Document, options: InstallOptions = {}): ShareRuntime {
@@ -187,6 +177,14 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     return controller
   }
 
+  const syncExportButtons = (controller: SessionSelection): void => {
+    const footer = controller.footer
+    const disabled = controller.selected.size === 0 || footer?.hasAttribute('data-dsh-share-export-busy')
+    for (const button of footer?.querySelectorAll<HTMLButtonElement>('[data-dsh-share-export-format]') ?? []) {
+      button.disabled = Boolean(disabled)
+    }
+  }
+
   const refreshSelectionCopy = (controller: SessionSelection): void => {
     const strings = t(currentLocale())
     if (controller.scroll) {
@@ -198,13 +196,19 @@ export function createShareRuntime(document: Document, options: InstallOptions =
         button.setAttribute('aria-checked', String(selected))
         button.ariaLabel = selected ? t(currentLocale()).unselectTurn : t(currentLocale()).selectTurn
       }
+      for (const content of controller.scroll.querySelectorAll<HTMLElement>(
+        '[data-dsh-share-select-content]',
+      )) {
+        const selected = controller.selected.has(content.dataset.dshShareSelectTurnId ?? '')
+        if (selected) content.dataset.dshShareSelected = ''
+        else delete content.dataset.dshShareSelected
+      }
     }
     if (controller.footer) {
       const all = controller.footer.querySelector<HTMLButtonElement>('[data-dsh-share-select-all]')
       const allLabel = controller.footer.querySelector<HTMLElement>('[data-dsh-share-select-all-label]')
       const count = controller.footer.querySelector<HTMLElement>('[data-dsh-share-selection-count]')
       const cancel = controller.footer.querySelector<HTMLButtonElement>('[data-dsh-share-selection-cancel]')
-      const download = controller.footer.querySelector<HTMLButtonElement>('[data-dsh-share-selection-download]')
       if (all) {
         all.setAttribute('aria-checked', String(controller.snapshot.allSelected))
         if (all.ariaLabel !== strings.selectAll) all.ariaLabel = strings.selectAll
@@ -213,12 +217,11 @@ export function createShareRuntime(document: Document, options: InstallOptions =
       const nextCount = strings.selectedCount(controller.selected.size)
       // footer 位于被观察的会话区域内；仅在文案变化时写入，避免自身触发 MutationObserver 循环。
       if (count && count.textContent !== nextCount) count.textContent = nextCount
-      if (cancel && cancel.textContent !== strings.cancelSelection) cancel.textContent = strings.cancelSelection
-      if (download) updateResponsiveLabel(download, strings.downloadFile, strings.downloadFile)
-      if (download) {
-        download.disabled = controller.selected.size === 0 || download.dataset.busy === 'true'
-        controller.downloadFormat?.update(currentLocale(), download.disabled)
+      if (cancel) {
+        if (cancel.ariaLabel !== strings.cancelSelection) cancel.ariaLabel = strings.cancelSelection
+        if (cancel.title !== strings.cancelSelection) cancel.title = strings.cancelSelection
       }
+      syncExportButtons(controller)
     }
   }
 
@@ -257,8 +260,6 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     controller.observer = undefined
     controller.resizeObserver?.disconnect()
     controller.resizeObserver = undefined
-    controller.downloadFormat?.dispose()
-    controller.downloadFormat = undefined
     controller.footer?.remove()
     controller.footer = undefined
     if (scroll) {
@@ -266,11 +267,11 @@ export function createShareRuntime(document: Document, options: InstallOptions =
         scroll.removeEventListener('click', controller.contentClickHandler)
       }
       controller.contentClickHandler = undefined
-      for (const region of scroll.querySelectorAll('[data-dsh-share-select-region]')) region.remove()
       for (const button of scroll.querySelectorAll('[data-dsh-share-turn-select]')) button.remove()
       for (const content of scroll.querySelectorAll<HTMLElement>('[data-dsh-share-select-content]')) {
         delete content.dataset.dshShareSelectContent
         delete content.dataset.dshShareSelectTurnId
+        delete content.dataset.dshShareSelected
       }
       for (const anchor of scroll.querySelectorAll<HTMLElement>('[data-dsh-share-select-anchor]')) {
         delete anchor.dataset.dshShareSelectAnchor
@@ -343,6 +344,7 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     button.dataset.dshShareTurnSelectKind = kind
     const box = document.createElement('span')
     box.dataset.dshShareTurnSelectBox = ''
+    box.append(createIcon(document, 'check', 14))
     button.append(box)
     button.addEventListener('click', (event) => {
       event.preventDefault()
@@ -364,79 +366,73 @@ export function createShareRuntime(document: Document, options: InstallOptions =
   const attachQuestionSelectionButton = (
     controller: SessionSelection,
     turn: SelectableTurn,
+    liveButtons: Set<HTMLElement>,
   ): void => {
     const anchor = turn.questionAnchor
     anchor.dataset.dshShareSelectAnchor = ''
     attachSelectionContent(turn, anchor, 'question')
-    let region = [...anchor.children].find(child =>
-      child instanceof HTMLElement && child.dataset.dshShareSelectRegion === 'question') as HTMLElement | undefined
-    if (!region) {
-      region = document.createElement('div')
-      region.dataset.dshShareSelectRegion = 'question'
-      region.append(createTurnSelectionButton(controller, turn, 'question'))
-      anchor.prepend(region)
+    let button = anchor.querySelector<HTMLButtonElement>(
+      ':scope > [data-dsh-share-turn-select][data-dsh-share-turn-select-kind="question"]',
+    )
+    if (!button) {
+      button = createTurnSelectionButton(controller, turn, 'question')
+      anchor.prepend(button)
     }
-    const button = region.querySelector<HTMLButtonElement>('[data-dsh-share-turn-select]')
-    if (button) button.dataset.turnId = turn.id
+    button.dataset.turnId = turn.id
+    liveButtons.add(button)
   }
 
   /**
-   * 用过程分组容器与独立回答节点作为布局锚点，内容节点仍用于导出与点击选择。
-   * 在共同父容器上建立一个覆盖整段回答的绝对定位区间，
-   * 内层 sticky 按钮才能像官网一样在长回答中吸顶，并在本轮回答末尾被推走。
+   * 每个按钮直接挂在所属内容节点内，宿主分页卸载或复用该轮内容时按钮随之生灭，
+   * 不会留在共享容器里变成孤立的框。
    */
   const attachAnswerSelectionButton = (
     controller: SessionSelection,
     turn: SelectableTurn,
+    liveButtons: Set<HTMLElement>,
   ): void => {
-    const first = turn.answerAnchors[0]
-    const last = turn.answerAnchors.at(-1)
-    const root = first?.parentElement
-    if (!first || !last || !root || last.parentElement !== root) return
+    const first = turn.content.answers[0]
+    if (!first) return
     for (const content of turn.content.answers) attachSelectionContent(turn, content, 'answer')
-    root.dataset.dshShareSelectRangeRoot = ''
-    controller.resizeObserver?.observe(root)
-    let region = [...root.children].find(child =>
-      child instanceof HTMLElement
-      && child.dataset.dshShareSelectRegion === 'answer'
-      && child.dataset.turnId === turn.id) as HTMLElement | undefined
-    if (!region) {
-      region = document.createElement('div')
-      region.dataset.dshShareSelectRegion = 'answer'
-      region.dataset.turnId = turn.id
-      const sticky = document.createElement('div')
-      sticky.dataset.dshShareSelectSticky = ''
-      sticky.append(createTurnSelectionButton(controller, turn, 'answer'))
-      region.append(sticky)
-      root.append(region)
+    first.dataset.dshShareSelectRangeRoot = ''
+    let button = first.querySelector<HTMLButtonElement>(
+      ':scope > [data-dsh-share-turn-select][data-dsh-share-turn-select-kind="answer"]',
+    )
+    if (!button) {
+      button = createTurnSelectionButton(controller, turn, 'answer')
+      first.prepend(button)
     }
-    const rootRect = root.getBoundingClientRect()
-    const firstRect = first.getBoundingClientRect()
-    const lastRect = last.getBoundingClientRect()
-    region.style.top = `${Math.max(0, firstRect.top - rootRect.top)}px`
-    region.style.height = `${Math.max(44, lastRect.bottom - firstRect.top)}px`
-    const button = region.querySelector<HTMLButtonElement>('[data-dsh-share-turn-select]')
-    if (button) button.dataset.turnId = turn.id
+    button.dataset.turnId = turn.id
+    liveButtons.add(button)
   }
 
   const attachSelectionButtons = (
     controller: SessionSelection,
     turn: SelectableTurn,
+    liveButtons: Set<HTMLElement>,
   ): void => {
-    attachQuestionSelectionButton(controller, turn)
-    attachAnswerSelectionButton(controller, turn)
+    attachQuestionSelectionButton(controller, turn, liveButtons)
+    attachAnswerSelectionButton(controller, turn, liveButtons)
   }
 
   const refreshSelection = (controller: SessionSelection): void => {
     const scroll = controller.scroll
     if (!scroll || !controller.snapshot.active) return
+    const previous = controller.available
+    const available = new Map<string, SelectableTurn>()
+    // 按当前渲染轮次对账，清掉宿主 React 复用或移动后留下的孤立按钮。
+    const liveButtons = new Set<HTMLElement>()
     for (const turn of selectableTurns(scroll)) {
-      const isNew = !controller.available.has(turn.id)
-      controller.available.set(turn.id, turn)
+      const isNew = !previous.has(turn.id)
+      available.set(turn.id, turn)
       if (isNew && controller.selectNewTurns) {
         controller.selected.set(turn.id, snapshotTurn(controller, turn))
       }
-      attachSelectionButtons(controller, turn)
+      attachSelectionButtons(controller, turn, liveButtons)
+    }
+    controller.available = available
+    for (const button of scroll.querySelectorAll<HTMLElement>('[data-dsh-share-turn-select]')) {
+      if (!liveButtons.has(button)) button.remove()
     }
     publishSelection(controller, true)
   }
@@ -462,6 +458,7 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     selectAll.ariaLabel = strings.selectAll
     const selectAllBox = document.createElement('span')
     selectAllBox.dataset.dshShareSelectAllBox = ''
+    selectAllBox.append(createIcon(document, 'check', 14))
     const selectAllLabel = document.createElement('span')
     selectAllLabel.dataset.dshShareSelectAllLabel = ''
     selectAllLabel.textContent = strings.selectAll
@@ -474,18 +471,22 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     count.dataset.dshShareSelectionCount = ''
 
     const cancel = makeButton(document, 'dshShareSelectionCancel')
-    cancel.textContent = strings.cancelSelection
+    cancel.ariaLabel = strings.cancelSelection
+    cancel.title = strings.cancelSelection
+    cancel.append(createIcon(document, 'close', 16))
     cancel.addEventListener('click', () => resetSelection(controller))
 
-    const downloadGroup = document.createElement('div')
-    downloadGroup.dataset.dshShareDownloadGroup = ''
-    const download = makeButton(document, 'dshShareSelectionDownload')
-    appendResponsiveLabel(document, download, strings.downloadFile, strings.downloadFile)
-    const formatMount = document.createElement('span')
-    formatMount.dataset.dshShareFormatMount = ''
-    let format: DownloadFormat = 'markdown'
-    controller.downloadFormat = mountDownloadFormat(formatMount, value => { format = value })
-    controller.downloadFormat.update(currentLocale(), controller.selected.size === 0)
+    const exportGroup = document.createElement('div')
+    exportGroup.dataset.dshShareExportGroup = ''
+    const exportButtons = new Map<ExportFormat, HTMLButtonElement>()
+    for (const [format, label] of [['markdown', 'Markdown'], ['html', 'HTML']] as const) {
+      const button = makeButton(document, 'dshShareExportFormat')
+      button.dataset.dshShareExportFormat = format
+      button.ariaLabel = label
+      button.textContent = label
+      exportButtons.set(format, button)
+      exportGroup.append(button)
+    }
 
     // 下载直接读当前设置，因此「不展示过程」必须能在选择栏就地切换，
     // 不需要先进入图片预览再折返。
@@ -520,13 +521,11 @@ export function createShareRuntime(document: Document, options: InstallOptions =
       saveShareSettings(selectionStorage(), readSelectionSettings())
     })
 
-    // 格式菜单在前、下载按钮在后，整体靠右，下载按钮落在右下角。
-    downloadGroup.append(formatMount, download)
     const htmlStatus = document.createElement('span')
     htmlStatus.role = 'status'
     htmlStatus.dataset.dshShareHtmlStatus = ''
-    download.addEventListener('click', async () => {
-      if (download.dataset.busy === 'true') return
+    const exportInFormat = async (format: ExportFormat): Promise<void> => {
+      if (footer.hasAttribute('data-dsh-share-export-busy')) return
       const messages = selectedTurnsToShareMessages(controller.selected.values())
       if (!messages.length) return
       const locale = currentLocale()
@@ -537,9 +536,8 @@ export function createShareRuntime(document: Document, options: InstallOptions =
         htmlStatus.textContent = ''
         return
       }
-      download.dataset.busy = 'true'
-      download.disabled = true
-      controller.downloadFormat?.update(locale, true)
+      footer.dataset.dshShareExportBusy = ''
+      syncExportButtons(controller)
       htmlStatus.textContent = t(locale).htmlExporting
       try {
         const result = await createShareHtml(document, messages, locale, settings)
@@ -549,12 +547,14 @@ export function createShareRuntime(document: Document, options: InstallOptions =
       } catch {
         if (footer.isConnected) htmlStatus.textContent = t(currentLocale()).htmlExportFailed
       } finally {
-        delete download.dataset.busy
-        download.disabled = controller.selected.size === 0
-        if (controller.footer === footer) controller.downloadFormat?.update(currentLocale(), download.disabled)
+        delete footer.dataset.dshShareExportBusy
+        if (controller.footer === footer) syncExportButtons(controller)
       }
-    })
-    inner.append(selectAll, divider, count, cancel, hideProcessToggle, downloadGroup, htmlStatus)
+    }
+    for (const [format, button] of exportButtons) {
+      button.addEventListener('click', () => { void exportInFormat(format) })
+    }
+    inner.append(selectAll, divider, count, hideProcessToggle, exportGroup, cancel, htmlStatus)
     footer.append(inner)
     return footer
   }

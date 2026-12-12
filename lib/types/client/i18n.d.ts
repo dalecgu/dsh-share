@@ -9,8 +9,6 @@ export interface Translation {
     selectedCount(count: number): string;
     selectTurn: string;
     unselectTurn: string;
-    downloadFile: string;
-    downloadFormat: string;
     htmlExporting: string;
     htmlExportFailed: string;
     htmlMissingImages: string;

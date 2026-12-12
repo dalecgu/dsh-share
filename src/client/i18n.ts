@@ -13,8 +13,6 @@ export interface Translation {
   selectedCount(count: number): string
   selectTurn: string
   unselectTurn: string
-  downloadFile: string
-  downloadFormat: string
   htmlExporting: string
   htmlExportFailed: string
   htmlMissingImages: string
@@ -35,8 +33,6 @@ export function t(locale: ShareLocale): Translation {
       selectedCount: count => `已选择 ${count} 组对话`,
       selectTurn: '选择这组对话',
       unselectTurn: '取消选择这组对话',
-      downloadFile: '下载',
-      downloadFormat: '下载格式',
       htmlExporting: '正在生成 HTML…',
       htmlExportFailed: 'HTML 生成失败，请重试。',
       htmlMissingImages: '部分图片无法内嵌，已在 HTML 中标记。',
@@ -52,8 +48,6 @@ export function t(locale: ShareLocale): Translation {
     selectedCount: count => `${count} conversation ${count === 1 ? 'group' : 'groups'} selected`,
     selectTurn: 'Select this conversation group',
     unselectTurn: 'Unselect this conversation group',
-    downloadFile: 'Download',
-    downloadFormat: 'Download format',
     htmlExporting: 'Generating HTML…',
     htmlExportFailed: 'Could not generate HTML. Please try again.',
     htmlMissingImages: 'Some images could not be embedded and are marked in the HTML.',
