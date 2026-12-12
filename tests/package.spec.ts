@@ -48,10 +48,10 @@ describe('DSH 插件清单', () => {
       '@deepseek-ai/dsh-client-ui-conversation',
       '@deepseek-ai/dsh-client-ui-primitives',
     ])
-    expect(packageJson.peerDependencies.react).toBe('^18.2.0')
+    expect(packageJson.peerDependencies.react).toBe('^19.3.1')
     for (const name of packageJson.dsh.client.inject) {
-      expect(packageJson.peerDependencies[name]).toBe('^0.1.7-rc.2 || ^0.2.0-rc.2')
-      expect(packageJson.devDependencies[name]).toBe('0.2.0-rc.2')
+      expect(packageJson.peerDependencies[name]).toBe('^0.3.0-alpha.1')
+      expect(packageJson.devDependencies[name]).toBe('0.3.0-alpha.1')
     }
     const changelog = await readFile(new URL('../CHANGELOG.md', import.meta.url), 'utf8')
     const escapedVersion = packageJson.version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -65,8 +65,8 @@ describe('DSH 插件清单', () => {
       const declaration = await readFile(new URL(file, import.meta.url), 'utf8')
       expect(declaration).toContain(`from '${dependency}'`)
     }
-    expect(manifest.peerDependencies[dependency]).toBe('^0.1.7-rc.2 || ^0.2.0-rc.2')
-    expect(manifest.devDependencies[dependency]).toBe('0.2.0-rc.2')
+    expect(manifest.peerDependencies[dependency]).toBe('^0.3.0-alpha.1')
+    expect(manifest.devDependencies[dependency]).toBe('0.3.0-alpha.1')
     expect(manifest.peerDependenciesMeta?.[dependency]?.optional).not.toBe(true)
   })
 
@@ -100,7 +100,7 @@ describe('DSH 插件清单', () => {
     // 图片导出移除后不再内联栅格化库。
     expect(config).not.toContain('html-to-image')
     expect(config).toContain(
-      "neverBundle: ['react', 'react-dom', 'react-dom/client', '@deepseek-ai/dsh-client-ui-primitives', '@mixmark-io/domino']",
+      "neverBundle: ['react', 'react-dom', 'react-dom/client', '@deepseek-ai/dsh-client-ui-primitives/client', '@mixmark-io/domino']",
     )
   })
 
