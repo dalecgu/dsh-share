@@ -6,21 +6,39 @@ import {
 } from './content.ts'
 import {
   findRenderedTurns,
+  findTurnContentForTurn,
   snapshotTurnContent,
+  TURN_TAIL_SELECTOR,
   type TurnContent,
 } from './dom.ts'
-import { getDocumentLocale, t, type ShareLocale } from './i18n.ts'
-import { createShareMarkdown } from './markdown.ts'
+import { getDocumentLocale, t, type ShareLocale, type Translation } from './i18n.ts'
 import { createShareHtml } from './html.ts'
-import { downloadMarkdownFile, downloadHtmlFile } from './download.ts'
+import { visibleAssistantElements } from './message.ts'
+import { downloadMarkdownFile, downloadHtmlFile, downloadImageFile } from './download.ts'
 import { loadShareSettings, saveShareSettings, type ShareSettings } from './settings.ts'
 import { STYLE_ID, STYLE_TEXT } from './styles.ts'
+import { createShareMarkdownFromTranscript, fetchTranscript } from './transcript.ts'
+import { requestShareScreenshot, ShareScreenshotError } from './screenshot-request.ts'
+import {
+  hydrateHistory,
+  normalizeArchiveState,
+  ShareNormalizeError,
+  type ArchiveNormalization,
+  type ShareHistory,
+} from './normalize.ts'
 
-type ExportFormat = 'markdown' | 'html'
+type ExportFormat = 'markdown' | 'html' | 'image'
+
+/** 三种产物共用一个格式按钮组，只有图片的标签随界面语言变化。 */
+function formatLabels(strings: Translation): Record<ExportFormat, string> {
+  return { html: 'HTML', image: strings.image, markdown: 'Markdown' }
+}
 
 export interface InstallOptions {
   getLocale?: () => ShareLocale
   subscribeLocale?: (listener: () => void) => () => void
+  /** 宿主向上加载会话历史的入口；全选导出要覆盖整段会话时用它把历史灌进页面。 */
+  history?: (sessionId: string) => ShareHistory | undefined
 }
 
 export interface ShareSelectionSnapshot {
@@ -34,7 +52,8 @@ export interface ShareSelectionSnapshot {
 interface SelectableTurn {
   content: TurnContent
   id: string
-  questionAnchor: HTMLElement
+  /** 本轮第一个输入座位；通知唤起的轮次没有这一座，只有回答勾选框。 */
+  questionAnchor?: HTMLElement
   turn: number
 }
 
@@ -42,7 +61,14 @@ interface SessionSelection extends ObservableSnapshot<ShareSelectionSnapshot> {
   title?: string
   available: Map<string, SelectableTurn>
   contentClickHandler?: EventListener
+  /** 正在进行的导出；退出选择或释放运行时用它中止截图请求与原文读取。 */
+  exportAbort?: AbortController
   footer?: HTMLElement
+  /**
+   * 这次选择是否以「整段会话」为范围：整段入口为 true，单轮入口为 false。
+   * 与 `selectNewTurns`（新出现的轮次是否自动补选）解耦：取消某一轮只影响后者。
+   */
+  historyIntent: boolean
   listeners: Set<() => void>
   observer?: MutationObserver
   refreshScheduled: boolean
@@ -59,25 +85,48 @@ export interface ShareRuntime {
   readonly document: Document
   getLocale(): ShareLocale
   selectionFor(sessionId: string): ObservableSnapshot<ShareSelectionSnapshot>
+  /**
+   * 进入选择模式。`initialTurn` 是单轮入口这一轮的编号，整段入口传 undefined；
+   * 单轮入口连轮次号都定位不到时传 `UNRESOLVED_TURN`，范围仍是这一组。
+   */
   enterSelection(sessionId: string, source?: HTMLElement, initialTurn?: number, title?: string): void
   cancelSelection(sessionId: string): void
   toggleSelection(sessionId: string, turnId: string): void
   dispose(): void
 }
 
+/** 单轮入口定位不到轮次时的范围标记：只这一组，但没有可预选的轮次。 */
+export const UNRESOLVED_TURN = Number.NaN
+
 function selectableTurns(root: ParentNode): SelectableTurn[] {
   const turns: SelectableTurn[] = []
   for (const { content, turn } of findRenderedTurns(root)) {
-    const questionAnchor = content.prompts[0]
-    if (!questionAnchor || content.answers.length === 0) continue
+    // 可分享的一轮至少要有回答；没有输入座位（通知唤起的轮次、提问被分页卸载）也算完整一轮。
+    if (content.answers.length === 0) continue
     turns.push({
       content,
       id: String(turn),
-      questionAnchor,
+      questionAnchor: content.prompts[0],
       turn,
     })
   }
   return turns.sort((left, right) => left.turn - right.turn)
+}
+
+/** 已渲染的轮次数量：加载一页历史落地时它会增加，用来确认这一页真的到了页面上。 */
+function renderedTurnCount(controller: SessionSelection): number {
+  return controller.scroll?.querySelectorAll(TURN_TAIL_SELECTOR).length ?? 0
+}
+
+/**
+ * 采集前的实时快照：归一（展开折叠、补高亮）作用于页面 DOM，
+ * 所以导出必须重新克隆当前节点，而不是复用勾选当时的残缺副本。
+ */
+function snapshotLiveTurn(controller: SessionSelection, turn: SelectedTurn): SelectedTurn {
+  const live = controller.available.get(turn.id)
+  return live === undefined
+    ? turn
+    : { content: snapshotTurnContent(live.content), id: turn.id, turn: turn.turn }
 }
 
 const SELECTION_OWNED_SELECTOR = [
@@ -135,6 +184,20 @@ export function createShareRuntime(document: Document, options: InstallOptions =
   const currentLocale = options.getLocale ?? (() => getDocumentLocale(document))
   const selections = new Map<string, SessionSelection>()
 
+  /** 等宿主把状态更新提交到 DOM 并完成一次绘制；后台标签页不派发动画帧，用定时器兜住。 */
+  const settleAfterPaint = (): Promise<void> => new Promise((resolve) => {
+    let settled = false
+    const finish = (): void => {
+      if (settled) return
+      settled = true
+      resolve()
+    }
+    const view = document.defaultView
+    const requestFrame = view?.requestAnimationFrame
+    if (view && requestFrame) requestFrame.call(view, () => { requestFrame.call(view, finish) })
+    setTimeout(finish, 100)
+  })
+
   const preserveScrollPosition = (scroll: HTMLElement, scrollTop: number): void => {
     const previousOverflowAnchor = scroll.style.overflowAnchor
     scroll.style.overflowAnchor = 'none'
@@ -160,6 +223,7 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     const listeners = new Set<() => void>()
     const controller: SessionSelection = {
       available: new Map(),
+      historyIntent: false,
       refreshScheduled: false,
       selected: new Map(),
       selectNewTurns: true,
@@ -220,6 +284,16 @@ export function createShareRuntime(document: Document, options: InstallOptions =
       if (cancel) {
         if (cancel.ariaLabel !== strings.cancelSelection) cancel.ariaLabel = strings.cancelSelection
         if (cancel.title !== strings.cancelSelection) cancel.title = strings.cancelSelection
+      }
+      const labels = formatLabels(strings)
+      for (const button of controller.footer.querySelectorAll<HTMLButtonElement>(
+        '[data-dsh-share-export-format]',
+      )) {
+        const label = labels[button.dataset.dshShareExportFormat as ExportFormat]
+        if (!label) continue
+        if (button.textContent === label) continue
+        button.textContent = label
+        button.ariaLabel = label
       }
       syncExportButtons(controller)
     }
@@ -289,8 +363,11 @@ export function createShareRuntime(document: Document, options: InstallOptions =
   }
 
   const resetSelection = (controller: SessionSelection): void => {
+    controller.exportAbort?.abort()
+    controller.exportAbort = undefined
     cleanupSelectionDom(controller)
     controller.available.clear()
+    controller.historyIntent = false
     controller.selected.clear()
     controller.selectNewTurns = true
     controller.snapshots.clear()
@@ -369,6 +446,8 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     liveButtons: Set<HTMLElement>,
   ): void => {
     const anchor = turn.questionAnchor
+    // 通知唤起的轮次没有提问座位，只挂回答勾选框。
+    if (anchor === undefined) return
     anchor.dataset.dshShareSelectAnchor = ''
     attachSelectionContent(turn, anchor, 'question')
     let button = anchor.querySelector<HTMLButtonElement>(
@@ -446,6 +525,43 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     })
   }
 
+  /** 按轮次号从当前 DOM 现算这一轮，挂上选择框并登记到 available。 */
+  const adoptTurn = (controller: SessionSelection, initialTurn: number): SelectableTurn | undefined => {
+    const scroll = controller.scroll
+    if (scroll === undefined) return undefined
+    const content = findTurnContentForTurn(scroll, initialTurn)
+    if (content === undefined || content.answers.length === 0) return undefined
+    const turn: SelectableTurn = {
+      content,
+      id: String(initialTurn),
+      questionAnchor: content.prompts[0],
+      turn: initialTurn,
+    }
+    controller.available.set(turn.id, turn)
+    // 这次只把勾选框挂上，不需要整轮对账。
+    attachSelectionButtons(controller, turn, new Set())
+    return turn
+  }
+
+  /**
+   * 单轮入口只预选这一组：`available` 里没有就按当前 DOM 现算一次；
+   * 仍定位不到时把缺失写进状态行，既不静默不选，也不退回整段选择。
+   */
+  const preselectTurn = (controller: SessionSelection, initialTurn: number): void => {
+    const turn = controller.available.get(String(initialTurn)) ?? adoptTurn(controller, initialTurn)
+    if (turn === undefined) {
+      const status = controller.footer?.querySelector<HTMLElement>('[data-dsh-share-export-status]')
+      if (status) status.textContent = t(currentLocale()).turnUnavailable
+      console.warn('[dsh-share] 单轮入口定位不到这一轮，未预选任何对话', {
+        sessionId: controller.sessionId,
+        initialTurn,
+        renderedTurns: renderedTurnCount(controller),
+      })
+      return
+    }
+    controller.selected.set(turn.id, snapshotTurn(controller, turn))
+  }
+
   const createSelectionFooter = (controller: SessionSelection): HTMLElement => {
     const strings = t(currentLocale())
     const footer = document.createElement('div')
@@ -479,11 +595,12 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     const exportGroup = document.createElement('div')
     exportGroup.dataset.dshShareExportGroup = ''
     const exportButtons = new Map<ExportFormat, HTMLButtonElement>()
-    for (const [format, label] of [['markdown', 'Markdown'], ['html', 'HTML']] as const) {
+    const labels = formatLabels(strings)
+    for (const format of ['markdown', 'html', 'image'] as const) {
       const button = makeButton(document, 'dshShareExportFormat')
       button.dataset.dshShareExportFormat = format
-      button.ariaLabel = label
-      button.textContent = label
+      button.ariaLabel = labels[format]
+      button.textContent = labels[format]
       exportButtons.set(format, button)
       exportGroup.append(button)
     }
@@ -521,40 +638,150 @@ export function createShareRuntime(document: Document, options: InstallOptions =
       saveShareSettings(selectionStorage(), readSelectionSettings())
     })
 
-    const htmlStatus = document.createElement('span')
-    htmlStatus.role = 'status'
-    htmlStatus.dataset.dshShareHtmlStatus = ''
+    const exportStatus = document.createElement('span')
+    exportStatus.role = 'status'
+    exportStatus.dataset.dshShareExportStatus = ''
+
+    const setExportBusy = (busy: boolean): void => {
+      if (busy) footer.dataset.dshShareExportBusy = ''
+      else delete footer.dataset.dshShareExportBusy
+      footer.ariaBusy = String(busy)
+      if (controller.footer === footer) syncExportButtons(controller)
+    }
+
+    /** 失败文案带上异常类型，避免只剩一句「失败」看不出原因。 */
+    const describeFailure = (error: unknown): string => {
+      if (error instanceof Error) return error.message ? `${error.name}: ${error.message}` : error.name
+      return String(error)
+    }
+
+    /**
+     * 归一与截图失败自带阶段、尝试次数与 HTTP 状态，直接用它写好的原因；其余错误补上异常类型。
+     */
+    const failureDetail = (error: unknown): string =>
+      error instanceof ShareNormalizeError || error instanceof ShareScreenshotError
+        ? error.message
+        : describeFailure(error)
+
+    /**
+     * 整段会话入口要把更早的历史补进页面：加载到会话开头之前导出会静默缺前半段，
+     * 所以按页补载，失败就显式失败。单轮入口的范围只在已渲染的轮次内，不需要补载。
+     * @returns 需要留在状态行的提示；没有提示时为空串。
+     */
+    const hydrateForArchive = async (copy: Translation, signal: AbortSignal): Promise<string> => {
+      if (!controller.historyIntent) return ''
+      const history = options.history?.(controller.sessionId)
+      if (history === undefined) {
+        // 宿主给了加载器却解析不到这次会话（已关闭或被替换）：如实说明只导出了当前窗口。
+        return options.history === undefined ? '' : copy.historyUnavailable
+      }
+      if (!history.hasMore()) return ''
+      await hydrateHistory(history, {
+        renderedTurns: () => renderedTurnCount(controller),
+        settle: settleAfterPaint,
+        signal,
+        onProgress: (pages) => { exportStatus.textContent = copy.historyLoading(pages) },
+      })
+      return ''
+    }
+
+    /** 把选中内容补成「完整、展开、已高亮」，返回采集后还原宿主状态的还原器。 */
+    const normalizeForArchive = async (
+      selected: readonly SelectedTurn[],
+      settings: ShareSettings,
+      copy: Translation,
+      signal: AbortSignal,
+    ): Promise<ArchiveNormalization | undefined> => {
+      const scroll = controller.scroll
+      if (!scroll) return undefined
+      // 归一只碰归档页真正会搬的节点：「不展示过程」时过程成员不进冻结态。
+      const roots = selected.flatMap((turn) => {
+        const live = controller.available.get(turn.id)
+        return live === undefined
+          ? []
+          : [...live.content.prompts, ...visibleAssistantElements(live.content.answers, settings.hideProcess)]
+      })
+      if (roots.length === 0) return undefined
+      exportStatus.textContent = copy.archiveNormalizing
+      return normalizeArchiveState({ roots, scroll, settle: settleAfterPaint, signal })
+    }
+
+    /** 采集用的消息：从归一后的实时 DOM 重新克隆，采完立刻还原宿主状态。 */
+    const archiveMessages = (
+      selected: readonly SelectedTurn[],
+      normalization: ArchiveNormalization | undefined,
+    ): ShareMessage[] => {
+      try {
+        return selectedTurnsToShareMessages(selected.map(turn => snapshotLiveTurn(controller, turn)))
+      } finally {
+        normalization?.restore()
+      }
+    }
+
     const exportInFormat = async (format: ExportFormat): Promise<void> => {
       if (footer.hasAttribute('data-dsh-share-export-busy')) return
-      const messages = selectedTurnsToShareMessages(controller.selected.values())
-      if (!messages.length) return
+      if (controller.selected.size === 0) return
       const locale = currentLocale()
+      const copy = t(locale)
       const title = controller.title
       const settings = readSelectionSettings()
-      if (format === 'markdown') {
-        downloadMarkdownFile(document, createShareMarkdown(messages, locale, settings), title)
-        htmlStatus.textContent = ''
-        return
-      }
-      footer.dataset.dshShareExportBusy = ''
-      syncExportButtons(controller)
-      htmlStatus.textContent = t(locale).htmlExporting
+
+      const abort = new AbortController()
+      controller.exportAbort?.abort()
+      controller.exportAbort = abort
+      setExportBusy(true)
+      exportStatus.textContent = format === 'markdown'
+        ? copy.markdownExporting
+        : format === 'html' ? copy.htmlExporting : copy.imageExporting
       try {
-        const result = await createShareHtml(document, messages, locale, settings)
+        // 三种产物共用同一份范围，先把整段入口需要的历史补齐再取最终勾选。
+        const notice = await hydrateForArchive(copy, abort.signal)
         if (!footer.isConnected) return
-        downloadHtmlFile(document, result.html, title)
-        htmlStatus.textContent = result.missingImages ? t(currentLocale()).htmlMissingImages : ''
-      } catch {
-        if (footer.isConnected) htmlStatus.textContent = t(currentLocale()).htmlExportFailed
+        refreshSelection(controller)
+        const selected = [...controller.selected.values()].sort((left, right) => left.turn - right.turn)
+        if (!selected.length) throw new Error('没有选中任何对话')
+        /** 成功收尾：历史补载提示与资源缺失提示都要留在状态行，不能互相覆盖。 */
+        const done = (extra = ''): void => {
+          exportStatus.textContent = [notice, extra].filter(Boolean).join(' ')
+        }
+        if (format === 'markdown') {
+          const turns = await fetchTranscript(controller.sessionId, selected.map(item => item.turn), abort.signal)
+          if (!footer.isConnected) return
+          const markdown = createShareMarkdownFromTranscript(turns, locale, settings)
+          if (!markdown) throw new Error('会话原文为空，无法生成 Markdown')
+          downloadMarkdownFile(document, markdown, title)
+          done()
+          return
+        }
+        const normalization = await normalizeForArchive(selected, settings, copy, abort.signal)
+        const archive = await createShareHtml(document, archiveMessages(selected, normalization), locale, settings)
+        if (!footer.isConnected) return
+        if (format === 'html') {
+          downloadHtmlFile(document, archive.html, title)
+          done(archive.missingImages ? copy.missingAssets : '')
+          return
+        }
+        // 截图交给宿主侧的 Chromium 渲染，浏览器只取回 PNG 字节。
+        exportStatus.textContent = copy.imageRendering
+        const blob = await requestShareScreenshot(archive.html, abort.signal)
+        if (!footer.isConnected) return
+        downloadImageFile(document, blob, title)
+        done(archive.missingImages ? copy.missingAssets : '')
+      } catch (error) {
+        // 用户退出选择或关闭会话时状态位已消失，不再补一条失败提示。
+        if (!footer.isConnected || abort.signal.aborted) return
+        exportStatus.textContent = format === 'markdown'
+          ? copy.markdownFailed(failureDetail(error))
+          : format === 'html' ? copy.htmlFailed(failureDetail(error)) : copy.imageFailed(failureDetail(error))
       } finally {
-        delete footer.dataset.dshShareExportBusy
-        if (controller.footer === footer) syncExportButtons(controller)
+        if (controller.exportAbort === abort) controller.exportAbort = undefined
+        setExportBusy(false)
       }
     }
     for (const [format, button] of exportButtons) {
       button.addEventListener('click', () => { void exportInFormat(format) })
     }
-    inner.append(selectAll, divider, count, hideProcessToggle, exportGroup, cancel, htmlStatus)
+    inner.append(selectAll, divider, count, hideProcessToggle, exportGroup, cancel, exportStatus)
     footer.append(inner)
     return footer
   }
@@ -570,10 +797,18 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     const root = source?.closest<HTMLElement>('[data-phase]')
     const scroll = root?.querySelector<HTMLElement>('[data-conversation-scroll]')
       ?? document.querySelector<HTMLElement>('[data-conversation-scroll]')
-    if (!scroll) return
+    if (!scroll) {
+      console.warn('[dsh-share] 找不到 [data-conversation-scroll]，无法进入选择模式', {
+        sessionId,
+        hasPhaseRoot: Boolean(root),
+      })
+      return
+    }
     subscribeSelectionLocale()
     const scrollTop = scroll.scrollTop
     controller.scroll = scroll
+    // 入口即范围：Header 入口代表「整段会话」，单轮入口代表「这一组」。
+    controller.historyIntent = initialTurn === undefined
     controller.selectNewTurns = initialTurn === undefined
     scroll.dataset.dshShareSelection = ''
     controller.contentClickHandler = (event) => {
@@ -594,12 +829,10 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     }
     publishSelection(controller, true)
     refreshSelection(controller)
-    if (initialTurn !== undefined) {
-      const selected = controller.available.get(String(initialTurn))
-      if (selected) controller.selected.set(selected.id, snapshotTurn(controller, selected))
-    }
     controller.footer = createSelectionFooter(controller)
     scroll.append(controller.footer)
+    // 状态行要能承载「定位不到这一轮」的提示，所以预选放在底栏就位之后。
+    if (initialTurn !== undefined) preselectTurn(controller, initialTurn)
     publishSelection(controller, true)
     const MutationObserverConstructor = document.defaultView?.MutationObserver
     if (MutationObserverConstructor) {
@@ -625,6 +858,7 @@ export function createShareRuntime(document: Document, options: InstallOptions =
       if (disposed) return
       disposed = true
       for (const controller of selections.values()) {
+        controller.exportAbort?.abort()
         cleanupSelectionDom(controller)
         controller.listeners.clear()
         controller.available.clear()

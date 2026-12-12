@@ -19,3 +19,13 @@ export function downloadHtmlFile(document: Document, html: string, title?: strin
   anchor.click()
   document.defaultView?.setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
+
+/** 下载截取的PNG图片，同样给宿主留出读取Blob的时间。 */
+export function downloadImageFile(document: Document, blob: Blob, title?: string): void {
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = createDownloadFilename('png', title)
+  anchor.click()
+  document.defaultView?.setTimeout(() => URL.revokeObjectURL(url), 60000)
+}

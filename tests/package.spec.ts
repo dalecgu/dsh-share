@@ -94,11 +94,10 @@ describe('DSH 插件清单', () => {
     }
   })
 
-  it('构建配置把 Markdown 渲染库内联到浏览器 bundle', async () => {
+  it('构建配置不内联已废弃的渲染与截图库', async () => {
     const config = await readFile(new URL('../tsdown.config.ts', import.meta.url), 'utf8')
-    expect(config).toContain("onlyBundle: ['turndown', 'turndown-plugin-gfm']")
-    // 图片导出移除后不再内联栅格化库。
     expect(config).not.toContain('html-to-image')
+    expect(config).not.toContain('turndown')
     expect(config).toContain(
       "neverBundle: ['react', 'react-dom', 'react-dom/client', '@deepseek-ai/dsh-client-ui-primitives/client', '@mixmark-io/domino']",
     )
@@ -112,10 +111,10 @@ describe('DSH 插件清单', () => {
     expect(chineseReadme).toContain('dsh plugin --profile web add dsh-share')
     expect(chineseReadme).toContain('conversation.chat.assistant-actions')
     expect(chineseReadme).toContain('conversation.session.header.utilities')
-    expect(chineseReadme).toContain('导出为 Markdown 或独立 HTML 文件')
+    expect(chineseReadme).toContain('导出为 Markdown、独立 HTML 或图片')
     expect(chineseReadme).toContain('不扫描或修改按钮栏 DOM')
     expect(chineseReadme).toContain('data-chat-flow-kind')
-    expect(chineseReadme).toContain('不依赖 CSS Module 生成的类名')
+    expect(chineseReadme).toContain('导出产物复用宿主的 CSS Module 类名')
     expect(chineseReadme).toContain('[dshfind.com](https://dshfind.com) DSH 插件超市')
     expect(englishReadme).toContain('[简体中文](./README.md)')
     expect(chineseReadme).toContain('./assets/readme/share-selection.webp')
@@ -123,10 +122,10 @@ describe('DSH 插件清单', () => {
     expect(englishReadme).toContain('dsh plugin --profile web add dsh-share')
     expect(englishReadme).toContain('conversation.chat.assistant-actions')
     expect(englishReadme).toContain('conversation.session.header.utilities')
-    expect(englishReadme).toContain('as Markdown or a standalone HTML file')
+    expect(englishReadme).toContain('as Markdown, a standalone HTML file, or an image')
     expect(englishReadme).toContain('do not scan or modify the action bar DOM')
     expect(englishReadme).toContain('data-chat-flow-kind')
-    expect(englishReadme).toContain('does not depend on CSS Module class names')
+    expect(englishReadme).toContain('reuse the host CSS Module class names and runtime stylesheets')
     expect(englishReadme).toContain('[dshfind.com](https://dshfind.com) DSH plugin marketplace')
     expect(`${chineseReadme}\n${englishReadme}`).not.toContain('@dsh-external/dsh-share')
     expect(`${chineseReadme}\n${englishReadme}`).not.toContain('v0.1.0')

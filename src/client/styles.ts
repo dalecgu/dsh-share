@@ -252,8 +252,8 @@ body[data-ds-dark-theme] [data-conversation-scroll][data-dsh-share-selection] {
 [data-dsh-share-selection-cancel]:hover,
 [data-dsh-share-export-format]:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(127, 127, 127, .12)); }
 [data-dsh-share-export-format]:disabled { cursor: not-allowed; opacity: .45; }
-[data-dsh-share-html-status]:empty { display: none; }
-[data-dsh-share-html-status]:not(:empty) {
+[data-dsh-share-export-status]:empty { display: none; }
+[data-dsh-share-export-status]:not(:empty) {
   position: absolute;
   bottom: 100%;
   left: 0;

@@ -22,6 +22,6 @@ export declare function ShareConversationAction({ sessionId, shareRuntime, useSh
 export declare function apply(ctx: Context): void;
 export { createShareMarkdown } from './markdown.ts';
 export { findTurnContent, findTurnContentFromAction } from './dom.ts';
-export { createShareRuntime, type InstallOptions, type ShareRuntime, type ShareSelectionSnapshot, } from './runtime.ts';
+export { createShareRuntime, type InstallOptions, type ShareRuntime, type ShareSelectionSnapshot, UNRESOLVED_TURN, } from './runtime.ts';
 export { DEFAULT_SHARE_SETTINGS, loadShareSettings, saveShareSettings, type ShareSettings, } from './settings.ts';
 //# sourceMappingURL=index.d.ts.map

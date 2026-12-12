@@ -2,7 +2,7 @@
 
 [简体中文](./README.md) | English
 
-Export selected DSH Q&As as Markdown or a standalone HTML file.
+Export selected DSH Q&As as Markdown, a standalone HTML file, or an image.
 
 Multi-select Q&As with the same interaction and experience as the DeepSeek web app.
 
@@ -15,10 +15,12 @@ Multi-select Q&As with the same interaction and experience as the DeepSeek web a
 - Shows linked checkboxes beside both the question and answer, lets you click content to select a group, and supports non-contiguous selection
 - Selected checkboxes show a checkmark and the whole Q&A group gets a tinted background; the X button at the far right exits selection
 - Keeps each checkbox fixed at the start of its question or answer instead of drifting into the middle of long content
-- Click the Markdown or HTML button at the right of the bottom bar to export that format directly
+- Click the Markdown, HTML, or Image button at the right of the bottom bar to export that format directly
 - Downloads use `dsh-conversation title`; invalid filename characters are sanitized, long titles are shortened, and a timestamp is used when no title is available
-- HTML uses a lightweight conversation layout, user bubbles, and core official Markdown styling, preserving available theme color snapshots. Text, code, and tables work offline; images and emoji are embedded where possible, with placeholders for unavailable images. Host scripts, interactive controls, and internal identifiers are excluded. Non-raster images such as SVG are not embedded
-- Preserves Markdown, code blocks, tables, images, and tool call summaries
+- HTML is a faithful archive built from the same DOM and the same host stylesheets as the live page: hashed class names, cascade order, theme attributes, and inline variables are preserved; fonts, icons, and images are embedded as data URIs for offline reading. Host scripts and executable nodes are excluded. Failed embeds leave a visible placeholder and a counted notice
+- Images are rendered by a real Chromium on the Host from the same archive page, sharing the same styling as HTML; no browser permission, sharing picker, or viewport-bound stitching is needed, and resolution is configurable
+- A full-conversation export loads older history page by page, expands folded middles, and completes code highlighting before capture; a single-turn entry does not load history
+- Markdown is generated from the session log source text, preserving Markdown, code blocks, tables, and tool call summaries without style reconstruction
 - Hides reasoning and tool calls by default, leaving only the question and final answer; uncheck the option in the bottom bar to include them
 
 Performance: Everyday chat keeps only the lightweight share actions. Selection processing and export start only when sharing.
@@ -70,12 +72,17 @@ Run `corepack pnpm release:check` before a release. See [RELEASING.md](https://g
 
 ## Compatibility
 
-The development baseline is `@deepseek-ai/dsh 0.3.0-alpha.1`, with compatibility declared by `engines.dsh: ^0.3.0-alpha.1` and a runtime dependency range of `^0.3.0-alpha.1`. Share actions use the official `conversation.chat.assistant-actions` and `conversation.session.header.utilities` slots, and do not scan or modify the action bar DOM. Selection mode adds checkboxes through `data-chat-flow-kind` and other stable `data-*` attributes, and does not depend on CSS Module class names; changes to the conversation structure may require a plugin update.
+The development baseline is `@deepseek-ai/dsh 0.3.0-alpha.1`, with compatibility declared by `engines.dsh: ^0.3.0-alpha.1` and a runtime dependency range of `^0.3.0-alpha.1`. Share actions use the official `conversation.chat.assistant-actions` and `conversation.session.header.utilities` slots, and do not scan or modify the action bar DOM. Selection mode adds checkboxes through `data-chat-flow-kind` and other stable `data-*` attributes; exports reuse the host CSS Module class names and runtime stylesheets, so they are tied to the current build and may need an update when the conversation structure changes.
 
 ## Known limitations
 
-- Unreadable remote resources are replaced with transparent placeholders.
-- Only fully loaded Q&As can be selected. Scroll upward first to load older content.
+- Font, icon, and image embedding has budgets (8MB per resource, 32MB total, 100 items, 30s overall). Over-budget or failed embeds get a visible placeholder instead of being silently skipped.
+- Image export needs a usable Chromium and its runtime libraries on the Host (defaults probe `~/.cache/ms-playwright` and `~/.dsh/tools/chromium-libs`; both are overridable through plugin Config in `cordis.patch.yml`). Missing renderers and timeouts fail explicitly.
+- The image and the exported HTML are rendered by the same engine on the same Host, so they agree. Body text uses the host system font stack, so pixel-identity with the user's own screen is not promised.
+- Very long conversations hit Chromium's ~32768 device-pixel edge limit; that fails explicitly and suggests the archive HTML instead.
+- The archive reuses the host font stack, so glyph shapes and widths cannot be pixel-identical to the user's screen on another machine.
+- Newly loaded turns are not added automatically to a manually adjusted selection; when the sessions service is unavailable, export falls back to the loaded range with an explicit notice.
+- Once code highlighting is triggered for capture, the host view does not revert it (content is unchanged; this is a one-way upgrade).
 
 ## License
 

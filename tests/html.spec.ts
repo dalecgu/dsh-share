@@ -3,95 +3,184 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createShareHtml } from '../src/client/html.ts'
 import type { ShareMessage } from '../src/client/content.ts'
 import { DEFAULT_SHARE_SETTINGS } from '../src/client/settings.ts'
-import { snapshotElements } from '../src/client/dom.ts'
-import { HTML_STYLE } from '../src/client/html-style.ts'
+import { cloneForArchive } from '../src/client/message.ts'
+import { ARCHIVE_STYLE } from '../src/client/html-style.ts'
 
 function message(html: string, role: 'user' | 'assistant' = 'user'): ShareMessage {
   const element = document.createElement('div')
+  element.className = '_message_f8d1'
+  element.dataset.chatFlowKind = role === 'user' ? 'user' : 'assistant-step'
   element.innerHTML = html
-  return { elements: [element], role, turn: 1, order: 1, omittedBefore: 0 }
+  return { elements: [element], omittedBefore: 0, order: 1, role, turn: 1 }
 }
 
-afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = '' })
+function parse(html: string): Document {
+  return new DOMParser().parseFromString(html, 'text/html')
+}
 
-describe('独立 HTML 导出', () => {
-  it('使用轻量会话布局，不加入大卡片标题和角色标题', async () => {
-    const result = await createShareHtml(document, [message('<p>问题</p>'), message('<p>回答</p>', 'assistant')], 'zh', DEFAULT_SHARE_SETTINGS)
-    const parsed = new DOMParser().parseFromString(result.html, 'text/html')
-    expect(parsed.querySelector('main > h1')).toBeNull()
-    expect(parsed.querySelector('.speaker')).toBeNull()
-    expect(parsed.querySelector('section.user')!.getAttribute('aria-label')).toBe('用户')
-    expect(parsed.querySelector('section.assistant')!.getAttribute('aria-label')).toBe('DeepSeek')
-    expect(HTML_STYLE.length).toBeLessThan(6000)
-    expect(HTML_STYLE).toContain('justify-content:flex-end')
+function imageFetcher(bytes = [1, 2, 3], type = 'image/png') {
+  return vi.fn(async () => new Response(new Uint8Array(bytes), { headers: { 'content-type': type } }))
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+  document.body.innerHTML = ''
+  document.head.innerHTML = ''
+  document.body.removeAttribute('style')
+  document.body.removeAttribute('data-ds-dark-theme')
+  for (const name of ['platform', 'inputModality', 'dsThemeSource']) delete document.documentElement.dataset[name]
+  document.documentElement.removeAttribute('style')
+})
+
+describe('保真归档页', () => {
+  it('原样保留宿主类名、data-plugin 锚点与内联样式，不按白名单重建', async () => {
+    const entry = message('<div class="_bubble_q7" data-plugin="@deepseek-ai/dsh-client-ui-chat" style="max-width:calc(var(--dsh-chat-content-width) * .7)"><span class="_text_z1">文本</span><custom-node data-role="x">自定义</custom-node></div>')
+    const result = await createShareHtml(document, [entry], 'zh', DEFAULT_SHARE_SETTINGS)
+    const parsed = parse(result.html)
+    const bubble = parsed.querySelector<HTMLElement>('._bubble_q7')!
+    expect(bubble).not.toBeNull()
+    expect(bubble.getAttribute('data-plugin')).toBe('@deepseek-ai/dsh-client-ui-chat')
+    expect(bubble.style.getPropertyValue('max-width')).toContain('var(--dsh-chat-content-width)')
+    expect(parsed.querySelector('._text_z1')).not.toBeNull()
+    expect(parsed.querySelector('custom-node')).not.toBeNull()
+    // 消息节点的排版交给宿主样式表，导出不再补 0 边距或 100% 宽度。
+    expect(parsed.querySelector('._message_f8d1')!.getAttribute('style')).toBeNull()
   })
 
-  it('保存主题快照后仍可离线还原深色配色，排除资源型主题值', async () => {
-    const entry = message('<p>主题内容</p>')
-    const element = entry.elements[0]!
-    element.style.setProperty('--dsw-alias-bg-base', '#151517')
-    element.style.setProperty('--dsw-alias-label-primary', '#eee')
-    element.style.setProperty('--dsw-specific-bubble', '#29292d')
-    element.style.setProperty('--dsw-alias-link', 'url(https://secret.invalid)')
-    element.style.setProperty('--private-session', 'secret')
-    document.body.append(element)
-    const elements = snapshotElements([element])
-    element.remove()
-    const result = await createShareHtml(document, [{ ...entry, elements }], 'zh', DEFAULT_SHARE_SETTINGS)
-    const parsed = new DOMParser().parseFromString(result.html, 'text/html')
-    expect(parsed.body.style.getPropertyValue('--dsw-alias-bg-base')).toBe('#151517')
-    expect(parsed.body.style.getPropertyValue('--dsw-specific-bubble')).toBe('#29292d')
-    expect(result.html).not.toContain('secret')
+  it('按文档顺序内联全部宿主样式表，归档样式排在最后', async () => {
+    const first = document.createElement('style')
+    first.dataset.plugin = '@pkg/a'
+    first.textContent = '.a{color:red}'
+    const second = document.createElement('style')
+    second.dataset.plugin = '@pkg/b'
+    second.textContent = '.b{color:blue}'
+    document.head.append(first, second)
+    const result = await createShareHtml(document, [message('<p>内容</p>')], 'zh', DEFAULT_SHARE_SETTINGS)
+    const parsed = parse(result.html)
+    const styles = [...parsed.head.querySelectorAll('style')]
+    const host = styles.filter(style => style.hasAttribute('data-dsh-archive-host'))
+    expect(host.map(style => style.textContent)).toEqual(['.a{color:red}', '.b{color:blue}'])
+    expect(styles.at(-1)!.hasAttribute('data-dsh-archive-style')).toBe(true)
+    expect(styles.at(-1)!.textContent).toBe(ARCHIVE_STYLE)
   })
 
-  it('保留代码块语义和安全的高亮颜色，表格使用独立滚动容器', async () => {
-    const entry = message('<div class="md-code-block"><div data-code-block-banner>TS<button>复制</button></div><pre><code><span style="color:rgb(10, 20, 30);background:url(https://bad.invalid)">const</span> x = 1</code></pre></div><table><tr><td>内容</td></tr></table>', 'assistant')
-    // 该用例只测 HTML 渲染；显式关闭过程过滤，不依赖默认值。
-    const result = await createShareHtml(document, [entry], 'en', { hideProcess: false })
-    const parsed = new DOMParser().parseFromString(result.html, 'text/html')
-    expect(parsed.querySelector('.code-banner')!.textContent).toBe('TS')
-    expect(parsed.querySelector('pre span')!.getAttribute('style')).toBe('color: rgb(10, 20, 30);')
-    expect(parsed.querySelector('.table-scroll > table')).not.toBeNull()
-    expect(result.html).not.toContain('bad.invalid')
-    expect(parsed.querySelector('button')).toBeNull()
-  })
-  it('保留语义排版、角色和省略提示，不修改源节点', async () => {
-    const first = message('<p>你好<br>第二行</p><pre><code>&lt;script&gt;code&lt;/script&gt;</code></pre><table><tr><td colspan="2">单元格</td></tr></table>')
-    const second = { ...message('<p>回答</p>', 'assistant'), omittedBefore: 2 }
-    const before = first.elements[0]!.outerHTML
-    const result = await createShareHtml(document, [first, second], 'zh', DEFAULT_SHARE_SETTINGS)
-    const parsed = new DOMParser().parseFromString(result.html, 'text/html')
-    expect(parsed.querySelectorAll('section')).toHaveLength(2)
-    expect(parsed.querySelector('code')!.textContent).toBe('<script>code</script>')
-    expect(parsed.querySelector('td')!.getAttribute('colspan')).toBe('2')
-    expect(parsed.body.textContent).toContain('中间省略 2 组对话')
-    expect(parsed.querySelector('style')).not.toBeNull()
-    expect(first.elements[0]!.outerHTML).toBe(before)
-  })
-
-  it('移除可执行内容、宿主属性、认证链接和外部样式', async () => {
-    const result = await createShareHtml(document, [message(`<script>evil()</script><iframe src="https://evil.test"></iframe><svg onload="evil()"></svg><style>body{background:url(https://evil.test)}</style><p id="private-session" data-secret="private-token" onclick="evil()" style="background:url(https://evil.test)">文本</p><a href="javascript:evil()">a</a><a href="http://127.0.0.1/session/private">b</a><a href="https://example.org/?token=private-token">c</a><a href="https://example.org/docs">正常链接</a><img src="file:///private/secret">`)], 'en', DEFAULT_SHARE_SETTINGS)
-    expect(result.html).not.toMatch(/evil|private-session|private-token|file:\/\/\/private/)
-    const parsed = new DOMParser().parseFromString(result.html, 'text/html')
-    expect(parsed.querySelectorAll('script,iframe,svg,[onclick],[data-secret]')).toHaveLength(0)
-    expect(parsed.querySelectorAll('a[href]')).toHaveLength(1)
-    expect(parsed.querySelector('meta[http-equiv]')!.getAttribute('content')).toContain("default-src 'none'")
-    expect(result.missingImages).toBe(1)
-  })
-
-  it('内嵌并复用栅格图片，移除srcset和请求凭据', async () => {
-    const fetcher = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/png' } }))
+  it('壳层样式表按自身地址解析字体，插件内联表按文档基准解析', async () => {
+    const sheetUrl = 'https://host.test/assets/index-B-Ft6Qw2.css'
+    const fontUrl = 'https://host.test/assets/fonts/montserrat-regular.woff2'
+    const pluginImage = new URL('./assets/running-whale.png', document.baseURI).href
+    const link = document.createElement('link')
+    link.rel = 'stylesheet'
+    link.href = sheetUrl
+    document.head.append(link)
+    const plugin = document.createElement('style')
+    plugin.dataset.plugin = '@deepseek-ai/dsh-client-ui-chat'
+    plugin.textContent = '.x{background:url(./assets/running-whale.png)}'
+    document.head.append(plugin)
+    const fetcher = vi.fn(async (input: string) => {
+      if (input === sheetUrl) return new Response('@font-face{font-family:M;src:url(./fonts/montserrat-regular.woff2) format("woff2")}', { headers: { 'content-type': 'text/css' } })
+      if (input === fontUrl) return new Response(new Uint8Array([9, 9]), { headers: { 'content-type': 'font/woff2' } })
+      if (input === pluginImage) return new Response(new Uint8Array([7]), { headers: { 'content-type': 'image/png' } })
+      throw new Error(`unexpected ${input}`)
+    })
     vi.stubGlobal('fetch', fetcher)
-    const result = await createShareHtml(document, [message('<p>表情<img src="https://example.org/a.png" height="24" onerror="evil()" srcset="secret"><img src="https://example.org/a.png"></p>')], 'zh', DEFAULT_SHARE_SETTINGS)
-    expect(fetcher).toHaveBeenCalledTimes(1)
-    expect(fetcher.mock.calls[0]).toEqual(['https://example.org/a.png', expect.objectContaining({ credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' })])
-    expect(result.html).toContain('data:image/png;base64,AQID')
-    expect(result.html).toContain('class="emoji"')
-    expect(result.html).not.toMatch(/https:\/\/example.org\/a|srcset|onerror/)
+    const result = await createShareHtml(document, [message('<p>内容</p>')], 'zh', DEFAULT_SHARE_SETTINGS)
+    expect(fetcher).toHaveBeenCalledWith(fontUrl, expect.objectContaining({ credentials: 'omit' }))
+    expect(fetcher).toHaveBeenCalledWith(pluginImage, expect.objectContaining({ credentials: 'omit' }))
+    expect(result.html).toContain('data:font/woff2;base64,CQk=')
+    expect(result.html).toContain('data:image/png;base64,Bw==')
+    expect(result.html).not.toContain('host.test')
     expect(result.missingImages).toBe(0)
   })
 
-  it.each(['image/svg+xml', 'text/html'])('拒绝非栅格资源 %s 并保留明确占位', async type => {
+  it('复制页面级主题、平台与 body 上全部内联变量', async () => {
+    document.documentElement.lang = 'zh-CN'
+    document.documentElement.dataset.platform = 'darwin'
+    document.documentElement.dataset.dsThemeSource = 'dark'
+    document.documentElement.dataset.inputModality = 'keyboard'
+    document.documentElement.style.setProperty('color-scheme', 'dark')
+    document.body.setAttribute('data-ds-dark-theme', '')
+    document.body.style.setProperty('--dsw-alias-bg-base', '#151517')
+    document.body.style.setProperty('--dsh-content-font-size', '15px')
+    document.body.style.setProperty('--dsh-font-family-text', '"PingFang SC", sans-serif')
+    const result = await createShareHtml(document, [message('<p>内容</p>')], 'zh', DEFAULT_SHARE_SETTINGS)
+    const parsed = parse(result.html)
+    expect(parsed.documentElement.getAttribute('lang')).toBe('zh-CN')
+    expect(parsed.documentElement.getAttribute('data-platform')).toBe('darwin')
+    expect(parsed.documentElement.getAttribute('data-ds-theme-source')).toBe('dark')
+    expect(parsed.documentElement.getAttribute('data-input-modality')).toBe('keyboard')
+    expect(parsed.documentElement.style.getPropertyValue('color-scheme')).toBe('dark')
+    expect(parsed.body.hasAttribute('data-ds-dark-theme')).toBe(true)
+    expect(parsed.body.style.getPropertyValue('--dsw-alias-bg-base')).toBe('#151517')
+    expect(parsed.body.style.getPropertyValue('--dsh-content-font-size')).toBe('15px')
+    expect(parsed.body.style.getPropertyValue('--dsh-font-family-text')).toBe('"PingFang SC", sans-serif')
+  })
+
+  it('保留会话祖先链，把宽度变量钉在归档页上', async () => {
+    document.body.innerHTML = `
+      <div data-conversation-content="" style="--dsh-conversation-column-width: 1000px">
+        <div data-conversation-scroll="" class="_scroll_s1">
+          <div class="_frame_f1"><div class="_root_r1"><div class="_scroll_s2">
+            <div class="_column_c1" style="--dsh-chat-content-width: 748px">
+              <div data-chat-flow-kind="user" class="_row_u1"><p>宿主消息</p></div>
+            </div>
+          </div></div></div>
+        </div>
+      </div>`
+    const result = await createShareHtml(document, [message('<p>导出消息</p>')], 'zh', DEFAULT_SHARE_SETTINGS)
+    const parsed = parse(result.html)
+    const column = parsed.querySelector('._column_c1')!
+    expect(column).not.toBeNull()
+    expect(column.querySelector('[data-chat-flow-kind="user"]')!.textContent).toBe('导出消息')
+    expect(column.querySelectorAll('[data-chat-flow-kind]')).toHaveLength(1)
+    expect(parsed.querySelector('[data-conversation-content]')!.getAttribute('style'))
+      .toContain('--dsh-conversation-column-width: 1000px')
+    expect(parsed.documentElement.style.getPropertyValue('--dsh-chat-content-width')).toBe('748px')
+    expect(parsed.querySelector('[data-dsh-archive-plain]')).toBeNull()
+    expect(parsed.body.textContent).not.toContain('宿主消息')
+  })
+
+  it('带上宿主图标 sprite，让 use 引用继续解析', async () => {
+    document.body.innerHTML = '<svg data-dsh-icon-sprite="" style="position:absolute;width:0;height:0"><symbol id="dsw-icon-a"><path d="M0 0h1"/></symbol></svg>'
+    const result = await createShareHtml(document, [message('<svg class="_icon_i1"><use href="#dsw-icon-a"></use></svg>')], 'zh', DEFAULT_SHARE_SETTINGS)
+    const parsed = parse(result.html)
+    expect(parsed.querySelector('svg[data-dsh-icon-sprite] symbol#dsw-icon-a')).not.toBeNull()
+    expect(parsed.querySelector('use')!.getAttribute('href')).toBe('#dsw-icon-a')
+    expect(parsed.body.firstElementChild!.hasAttribute('data-dsh-icon-sprite')).toBe(true)
+  })
+
+  it('把 blob 图片读成 data URI，并去掉 srcset 与行内事件', async () => {
+    const blob = 'blob:http://localhost:3000/6f1c'
+    const fetcher = imageFetcher()
+    vi.stubGlobal('fetch', fetcher)
+    const result = await createShareHtml(document, [message('<p><img class="_img" src="' + blob + '" srcset="a 2x" onerror="evil()"></p>')], 'zh', DEFAULT_SHARE_SETTINGS)
+    expect(fetcher).toHaveBeenCalledWith(blob, expect.objectContaining({ credentials: 'omit', referrerPolicy: 'no-referrer' }))
+    const parsed = parse(result.html)
+    expect(parsed.querySelector('img')!.getAttribute('src')).toBe('data:image/png;base64,AQID')
+    expect(parsed.querySelector('img')!.hasAttribute('srcset')).toBe(false)
+    expect(parsed.querySelector('img')!.className).toBe('_img')
+    expect(result.html).not.toMatch(/onerror|srcset/)
+    expect(result.missingImages).toBe(0)
+  })
+
+  it('资源读取失败时保留正文、留可见占位并计数', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline') }))
+    const result = await createShareHtml(document, [message('<p>保留正文</p><img src="https://example.org/a.png">', 'assistant')], 'zh', { hideProcess: false })
+    expect(result.missingImages).toBe(1)
+    expect(result.html).toContain('保留正文')
+    expect(result.html).not.toContain('https://example.org/a.png')
+    expect(result.html).toContain('[图片未能内嵌]')
+    expect(result.html).toContain('1 项资源未能内嵌')
+  })
+
+  it('超出单资源预算时停止读取并降级为占位', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(8 * 1024 * 1024 + 1), { headers: { 'content-type': 'image/png' } })))
+    const result = await createShareHtml(document, [message('<img src="https://example.org/large">')], 'zh', DEFAULT_SHARE_SETTINGS)
+    expect(result.missingImages).toBe(1)
+    expect(result.html).not.toContain('<img')
+    expect(result.html).toContain('[图片未能内嵌]')
+  })
+
+  it.each(['image/svg+xml', 'text/html'])('拒绝非栅格资源 %s 并保留明确占位', async (type) => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response('untrusted', { headers: { 'content-type': type } })))
     const result = await createShareHtml(document, [message('<img src="https://example.org/a">')], 'en', DEFAULT_SHARE_SETTINGS)
     expect(result.missingImages).toBe(1)
@@ -99,28 +188,111 @@ describe('独立 HTML 导出', () => {
     expect(result.html).not.toContain('untrusted')
   })
 
-  it('超出单图预算时停止读取并降级为占位', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array(8 * 1024 * 1024 + 1), { headers: { 'content-type': 'image/png' } })))
-    const result = await createShareHtml(document, [message('<img src="https://example.org/large">')], 'zh', DEFAULT_SHARE_SETTINGS)
-    expect(result.missingImages).toBe(1)
-    expect(result.html).not.toContain('<img')
+  it('不携带可执行节点、行内事件、危险链接或远程引用', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline') }))
+    const entry = message(`<script>evil()</script><iframe src="https://evil.test"></iframe><svg onload="evil()"></svg><style>body{background:url(https://evil.test)}</style><p onclick="evil()" style="background-image:url(https://evil.test/a.png)">文本</p><a href="javascript:evil()">a</a><a href="https://example.org/docs">正常链接</a><img src="file:///private/secret">`)
+    const result = await createShareHtml(document, [entry], 'en', DEFAULT_SHARE_SETTINGS)
+    expect(result.html).not.toMatch(/evil\(|javascript:|file:\/\/\/private/)
+    const parsed = parse(result.html)
+    expect(parsed.querySelectorAll('script,iframe,[onclick],[onload],[srcdoc]')).toHaveLength(0)
+    expect(parsed.querySelectorAll('head style[data-plugin]')).toHaveLength(0)
+    expect([...parsed.querySelectorAll('a[href]')].map(anchor => anchor.getAttribute('href'))).toEqual(['https://example.org/docs'])
+    // 消息里的内联引用同样被换成空资源，归档页不会去加载它。
+    expect(result.html).not.toContain('evil.test')
+    expect((parsed.querySelector('p') as HTMLElement).getAttribute('style') ?? '').not.toContain('evil.test')
+    // 两个引用都取不到：一个不受支持的文件地址，一个读失败的内联背景图。
+    expect(result.missingImages).toBe(2)
+    // 归档页的策略只放行内联样式与 data URI，字体不被挡住，远程资源一律不允许。
+    const policy = parsed.querySelector('meta[http-equiv="Content-Security-Policy"]')!.getAttribute('content')!
+    expect(policy).toContain("style-src 'unsafe-inline'")
+    expect(policy).toContain('font-src data:')
+    expect(policy).toContain("default-src 'none'")
+    expect(policy).not.toContain('script-src')
+    expect(parsed.body.textContent).toContain('文本')
   })
 
-  it('图片请求失败时仍导出正文，并标记缺失资源', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('Network unavailable') }))
-    const result = await createShareHtml(document, [message('<p>保留正文</p><img src="https://example.org/image">')], 'zh', DEFAULT_SHARE_SETTINGS)
-    expect(result.html).toContain('保留正文')
+  it('样式表里取不到的引用换成空资源并计数', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline') }))
+    const style = document.createElement('style')
+    style.dataset.plugin = '@pkg/a'
+    style.textContent = '.x{background:url(./assets/missing.png)}'
+    document.head.append(style)
+    const result = await createShareHtml(document, [message('<p>内容</p>')], 'zh', DEFAULT_SHARE_SETTINGS)
+    expect(result.html).toContain('background:url(data:,)')
+    expect(result.html).not.toContain('assets/missing.png')
     expect(result.missingImages).toBe(1)
-    expect(result.html).not.toContain('https://example.org/image')
   })
 
-  it('遵守隐藏过程设置，并在异步读取前固定内容', async () => {
-    const entry = message('<div data-variant="think">推理</div><p>最终回答</p>', 'assistant')
-    entry.elements[0]!.dataset.chatFlowKind = 'assistant-step'
-    const pending = createShareHtml(document, [entry], 'zh', { ...DEFAULT_SHARE_SETTINGS, hideProcess: true })
-    entry.elements[0]!.textContent = '后续更新'
+  it('字体按扩展名判定类型，静态服务报 octet-stream 也能内嵌', async () => {
+    const font = 'https://host.test/plugins/dsh-share/assets/montserrat-regular.woff2'
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1, 2]), { headers: { 'content-type': 'application/octet-stream' } })))
+    const style = document.createElement('style')
+    style.dataset.plugin = '@deepseek-ai/dsh-client-ui-theme'
+    style.textContent = `@font-face{font-family:Montserrat;src:url(${font}) format("woff2")}`
+    document.head.append(style)
+    const result = await createShareHtml(document, [message('<p>内容</p>')], 'zh', DEFAULT_SHARE_SETTINGS)
+    expect(result.html).toContain('data:font/woff2;base64,AQI=')
+    expect(result.missingImages).toBe(0)
+  })
+
+  it('交互控件改为不可交互，但不改布局', async () => {
+    const source = document.createElement('div')
+    source.className = '_row_r2'
+    source.dataset.chatFlowKind = 'assistant-step'
+    source.innerHTML = '<div class="_actions_a1" style="opacity:.6"><button class="_btn_b1">复制</button></div><p>回答</p>'
+    const clone = cloneForArchive(source)
+    expect((clone.querySelector('._btn_b1') as HTMLElement).className).toBe('_btn_b1')
+    expect(clone.getAttribute('style')).toBeNull()
+    expect((clone.querySelector('._actions_a1') as HTMLElement).style.opacity).toBe('0.6')
+    const result = await createShareHtml(document, [{ elements: [source], omittedBefore: 0, order: 1, role: 'assistant', turn: 1 }], 'zh', DEFAULT_SHARE_SETTINGS)
+    const parsed = parse(result.html)
+    expect(parsed.querySelector('[data-dsh-archive-root]')!.hasAttribute('inert')).toBe(true)
+    expect(parsed.querySelector('._btn_b1')).not.toBeNull()
+    expect(ARCHIVE_STYLE).toContain('[data-dsh-archive-root] :is(button,input,select,textarea,summary){pointer-events:none')
+  })
+
+  it('遵守不展示过程设置，并在异步读取前固定内容', async () => {
+    const reasoning = document.createElement('div')
+    reasoning.dataset.chatFlowKind = 'assistant-step'
+    reasoning.innerHTML = '<div data-variant="think">推理</div><p>最终回答</p>'
+    const pending = createShareHtml(document, [{ elements: [reasoning], omittedBefore: 2, order: 3, role: 'assistant', turn: 3 }], 'zh', { hideProcess: true })
+    reasoning.textContent = '后续更新'
     const result = await pending
     expect(result.html).toContain('最终回答')
     expect(result.html).not.toMatch(/推理|后续更新/)
+    expect(result.html).toContain('中间省略 2 组对话')
+  })
+
+  it('把宿主折叠的隐藏态归一成「全部展开」，静态页不留打不开的折叠', async () => {
+    const answer = document.createElement('div')
+    answer.className = '_answer_c3'
+    answer.dataset.chatFlowKind = 'assistant-step'
+    answer.innerHTML = `
+      <div data-step-process-body hidden="until-found"><div data-step-process-content>
+        <div data-variant="think" data-turn-process-inline hidden="until-found"><p>推理过程</p></div>
+      </div></div>
+      <div data-chat-flow-kind="assistant-step" data-turn-process-hidden hidden=""><p>过程正文</p></div>
+      <p>最终回答</p>`
+    const result = await createShareHtml(
+      document,
+      [{ elements: [answer], omittedBefore: 0, order: 1, role: 'assistant', turn: 1 }],
+      'zh',
+      { hideProcess: false },
+    )
+    const parsed = parse(result.html)
+    expect(parsed.querySelector('[data-dsh-archive-root] [hidden]')).toBeNull()
+    expect(parsed.querySelector('[data-dsh-archive-root] [data-turn-process-hidden]')).toBeNull()
+    expect(parsed.body.textContent).toContain('推理过程')
+    expect(parsed.body.textContent).toContain('过程正文')
+    expect(parsed.body.textContent).toContain('最终回答')
+  })
+
+  it('归档样式只补页面级行为，不复刻会话排版', () => {
+    expect(ARCHIVE_STYLE.length).toBeLessThan(1600)
+    expect(ARCHIVE_STYLE).not.toContain('border-radius:var(--dsw-radius')
+    expect(ARCHIVE_STYLE).not.toContain('.content')
+    expect(ARCHIVE_STYLE).not.toContain('blockquote')
+    expect(ARCHIVE_STYLE).toContain('[data-dsh-archive-plain]')
+    expect(ARCHIVE_STYLE).toContain('height:auto')
   })
 })

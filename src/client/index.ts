@@ -1,6 +1,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { LocaleSnapshot } from '@deepseek-ai/dsh-client-locale/client'
+// 只引类型：合并出 `ctx.sessions` 这份会话服务。
+import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -9,14 +11,20 @@ import { IconShareOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-pri
 import type { InjectFace, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { createElement, Fragment, type MouseEvent as ReactMouseEvent, type ReactElement } from 'react'
 import { normalizeShareLocale, t } from './i18n.ts'
+import { findActionTurn } from './dom.ts'
 import {
   createShareRuntime,
   type ShareRuntime,
   type ShareSelectionSnapshot,
+  UNRESOLVED_TURN,
 } from './runtime.ts'
+import type { ShareHistory } from './normalize.ts'
 
 export const name = 'dsh-share/client'
-export const inject = ['slots', 'locale']
+export const inject = ['slots', 'locale', 'sessions']
+
+/** 会话服务的 id 是品牌化类型，本插件对外只流转字符串。 */
+type SessionLookupId = Parameters<Context['sessions']['binding']>[0]
 
 interface ShareRuntimeInjected {
   hooks: {
@@ -46,12 +54,21 @@ export function ShareAction({
       'data-dsh-share-button': '',
       'aria-label': strings.share,
       onClick: (event: ReactMouseEvent<HTMLButtonElement>) => {
-        const turnValue = event.currentTarget.closest<HTMLElement>('[data-turn-tail]')?.dataset.turnTail
-        const turn = Number(turnValue)
-        if (turnValue === undefined || !Number.isFinite(turn)) return
+        const source = event.currentTarget
+        const turn = findActionTurn(source)
         // Pointer activation must not become the dialog's focus-return target.
-        if (event.detail > 0) event.currentTarget.blur()
-        shareRuntime.enterSelection(String(sessionId), event.currentTarget, turn, conversationTitle)
+        if (event.detail > 0) source.blur()
+        if (turn === undefined) {
+          // 连轮次座位都找不到：范围仍按「只这一组」，由运行时把缺失写进状态行。
+          console.warn('[dsh-share] 单轮分享按钮定位不到所属轮次，不预选任何对话', {
+            sessionId: String(sessionId),
+            hasTurnTail: source.closest('[data-turn-tail]') !== null,
+            hasTurnRow: source.closest('[data-chat-turn]') !== null,
+          })
+          shareRuntime.enterSelection(String(sessionId), source, UNRESOLVED_TURN, conversationTitle)
+          return
+        }
+        shareRuntime.enterSelection(String(sessionId), source, turn, conversationTitle)
       },
     },
     createElement(IconShareOutlineRegular, { size: 16 }),
@@ -82,9 +99,24 @@ export function ShareConversationAction({
 export function apply(ctx: Context): void {
   let sharedRuntime: ShareRuntime | undefined
   let registrations = 0
+  /**
+   * 归档页要覆盖整段会话，需要宿主把更早的历史灌进页面。
+   * 加载器由会话服务提供（`loadOlder` 自带串行约束），这里只把它折成页面推进所需的三件事。
+   */
+  const historyFor = (sessionId: string): ShareHistory | undefined => {
+    const binding = ctx.sessions.binding(sessionId as SessionLookupId)
+    if (binding === undefined) return undefined
+    const session = binding.session
+    return {
+      failed: () => session.getSnapshot().historyLoadStatus === 'error',
+      hasMore: () => session.getSnapshot().hasMore,
+      loadOlder: () => session.loadOlder(),
+    }
+  }
   const runtimeForRegistration = (): ShareRuntime => {
     sharedRuntime ??= createShareRuntime(document, {
       getLocale: () => normalizeShareLocale(ctx.locale.getLocale().active),
+      history: historyFor,
       subscribeLocale: listener => ctx.locale.subscribe(listener),
     })
     return sharedRuntime
@@ -137,6 +169,7 @@ export {
   type InstallOptions,
   type ShareRuntime,
   type ShareSelectionSnapshot,
+  UNRESOLVED_TURN,
 } from './runtime.ts'
 export {
   DEFAULT_SHARE_SETTINGS,

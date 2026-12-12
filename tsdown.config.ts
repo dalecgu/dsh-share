@@ -25,7 +25,6 @@ export default defineConfig([
     dts: false,
     clean: false,
     deps: {
-      onlyBundle: ['turndown', 'turndown-plugin-gfm'],
       neverBundle: ['react', 'react-dom', 'react-dom/client', '@deepseek-ai/dsh-client-ui-primitives/client', '@mixmark-io/domino'],
     },
     outputOptions: {
