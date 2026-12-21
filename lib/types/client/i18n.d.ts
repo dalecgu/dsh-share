@@ -17,12 +17,10 @@ export interface Translation {
     imageExporting: string;
     imageRendering: string;
     historyLoading(pages: number): string;
-    historyUnavailable: string;
     archiveNormalizing: string;
     markdownFailed(detail: string): string;
     htmlFailed(detail: string): string;
     imageFailed(detail: string): string;
-    missingAssets: string;
 }
 export declare function getDocumentLocale(document: Document): ShareLocale;
 export declare function t(locale: ShareLocale): Translation;

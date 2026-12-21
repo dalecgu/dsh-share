@@ -15,7 +15,7 @@ Multi-select Q&As with the same interaction and experience as the DeepSeek web a
 - Shows linked checkboxes beside both the question and answer, lets you click content to select a group, and supports non-contiguous selection
 - Selected checkboxes show a checkmark and the whole Q&A group gets a tinted background; the X button at the far right exits selection
 - Keeps each checkbox fixed at the start of its question or answer instead of drifting into the middle of long content
-- Click the Markdown, HTML, or Image button at the right of the bottom bar to export that format directly
+- Click the Markdown, HTML, or Image button at the right of the bottom bar to export that format directly; a successful export exits selection automatically
 - Downloads use `dsh-conversation title`; invalid filename characters are sanitized, long titles are shortened, and a timestamp is used when no title is available
 - HTML is a faithful archive built from the same DOM and the same host stylesheets as the live page: hashed class names, cascade order, theme attributes, and inline variables are preserved; fonts, icons, and images are embedded as data URIs for offline reading. Host scripts and executable nodes are excluded. Failed embeds leave a visible placeholder and a counted notice
 - Images are rendered by a real Chromium on the Host from the same archive page, sharing the same styling as HTML; no browser permission, sharing picker, or viewport-bound stitching is needed, and resolution is configurable
@@ -81,7 +81,7 @@ The development baseline is `@deepseek-ai/dsh 0.3.0-alpha.1`, with compatibility
 - The image and the exported HTML are rendered by the same engine on the same Host, so they agree. Body text uses the host system font stack, so pixel-identity with the user's own screen is not promised.
 - Very long conversations hit Chromium's ~32768 device-pixel edge limit; that fails explicitly and suggests the archive HTML instead.
 - The archive reuses the host font stack, so glyph shapes and widths cannot be pixel-identical to the user's screen on another machine.
-- Newly loaded turns are not added automatically to a manually adjusted selection; when the sessions service is unavailable, export falls back to the loaded range with an explicit notice.
+- Newly loaded turns are not added automatically to a manually adjusted selection; when the sessions service is unavailable, export falls back to the loaded range.
 - Once code highlighting is triggered for capture, the host view does not revert it (content is unchanged; this is a one-way upgrade).
 
 ## License

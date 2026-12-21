@@ -21,12 +21,10 @@ export interface Translation {
   imageExporting: string
   imageRendering: string
   historyLoading(pages: number): string
-  historyUnavailable: string
   archiveNormalizing: string
   markdownFailed(detail: string): string
   htmlFailed(detail: string): string
   imageFailed(detail: string): string
-  missingAssets: string
 }
 export function getDocumentLocale(document: Document): ShareLocale {
   return normalizeShareLocale(document.documentElement.lang)
@@ -51,12 +49,10 @@ export function t(locale: ShareLocale): Translation {
       imageExporting: '正在生成图片…',
       imageRendering: '正在渲染图片…',
       historyLoading: pages => `正在补载更早的对话…（第 ${pages} 页）`,
-      historyUnavailable: '未加载更早的对话：仅导出当前窗口',
       archiveNormalizing: '正在整理完整内容…',
       markdownFailed: detail => `Markdown 导出失败：${detail}`,
       htmlFailed: detail => `HTML 导出失败：${detail}`,
       imageFailed: detail => `图片导出失败：${detail}`,
-      missingAssets: '部分资源无法内嵌，已在归档页中标记。',
     }
   }
   return {
@@ -76,11 +72,9 @@ export function t(locale: ShareLocale): Translation {
     imageExporting: 'Generating the image…',
     imageRendering: 'Rendering the image…',
     historyLoading: pages => `Loading older conversation… (page ${pages})`,
-    historyUnavailable: 'Older conversation not loaded: exporting the current window only',
     archiveNormalizing: 'Preparing the complete content…',
     markdownFailed: detail => `Could not export Markdown: ${detail}`,
     htmlFailed: detail => `Could not export HTML: ${detail}`,
     imageFailed: detail => `Could not export the image: ${detail}`,
-    missingAssets: 'Some resources could not be embedded and are marked in the archive page.',
   }
 }

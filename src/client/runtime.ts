@@ -666,23 +666,18 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     /**
      * 整段会话入口要把更早的历史补进页面：加载到会话开头之前导出会静默缺前半段，
      * 所以按页补载，失败就显式失败。单轮入口的范围只在已渲染的轮次内，不需要补载。
-     * @returns 需要留在状态行的提示；没有提示时为空串。
      */
-    const hydrateForArchive = async (copy: Translation, signal: AbortSignal): Promise<string> => {
-      if (!controller.historyIntent) return ''
+    const hydrateForArchive = async (copy: Translation, signal: AbortSignal): Promise<void> => {
+      if (!controller.historyIntent) return
       const history = options.history?.(controller.sessionId)
-      if (history === undefined) {
-        // 宿主给了加载器却解析不到这次会话（已关闭或被替换）：如实说明只导出了当前窗口。
-        return options.history === undefined ? '' : copy.historyUnavailable
-      }
-      if (!history.hasMore()) return ''
+      // 宿主没给加载器或解析不到这次会话（已关闭或被替换）：只导出当前窗口。
+      if (history === undefined || !history.hasMore()) return
       await hydrateHistory(history, {
         renderedTurns: () => renderedTurnCount(controller),
         settle: settleAfterPaint,
         signal,
         onProgress: (pages) => { exportStatus.textContent = copy.historyLoading(pages) },
       })
-      return ''
     }
 
     /** 把选中内容补成「完整、展开、已高亮」，返回采集后还原宿主状态的还原器。 */
@@ -735,22 +730,18 @@ export function createShareRuntime(document: Document, options: InstallOptions =
         : format === 'html' ? copy.htmlExporting : copy.imageExporting
       try {
         // 三种产物共用同一份范围，先把整段入口需要的历史补齐再取最终勾选。
-        const notice = await hydrateForArchive(copy, abort.signal)
+        await hydrateForArchive(copy, abort.signal)
         if (!footer.isConnected) return
         refreshSelection(controller)
         const selected = [...controller.selected.values()].sort((left, right) => left.turn - right.turn)
         if (!selected.length) throw new Error('没有选中任何对话')
-        /** 成功收尾：历史补载提示与资源缺失提示都要留在状态行，不能互相覆盖。 */
-        const done = (extra = ''): void => {
-          exportStatus.textContent = [notice, extra].filter(Boolean).join(' ')
-        }
         if (format === 'markdown') {
           const turns = await fetchTranscript(controller.sessionId, selected.map(item => item.turn), abort.signal)
           if (!footer.isConnected) return
           const markdown = createShareMarkdownFromTranscript(turns, locale, settings)
           if (!markdown) throw new Error('会话原文为空，无法生成 Markdown')
           downloadMarkdownFile(document, markdown, title)
-          done()
+          resetSelection(controller)
           return
         }
         const normalization = await normalizeForArchive(selected, settings, copy, abort.signal)
@@ -758,7 +749,7 @@ export function createShareRuntime(document: Document, options: InstallOptions =
         if (!footer.isConnected) return
         if (format === 'html') {
           downloadHtmlFile(document, archive.html, title)
-          done(archive.missingImages ? copy.missingAssets : '')
+          resetSelection(controller)
           return
         }
         // 截图交给宿主侧的 Chromium 渲染，浏览器只取回 PNG 字节。
@@ -766,7 +757,7 @@ export function createShareRuntime(document: Document, options: InstallOptions =
         const blob = await requestShareScreenshot(archive.html, abort.signal)
         if (!footer.isConnected) return
         downloadImageFile(document, blob, title)
-        done(archive.missingImages ? copy.missingAssets : '')
+        resetSelection(controller)
       } catch (error) {
         // 用户退出选择或关闭会话时状态位已消失，不再补一条失败提示。
         if (!footer.isConnected || abort.signal.aborted) return

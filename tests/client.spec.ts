@@ -780,18 +780,24 @@ describe('分享按钮运行时', () => {
       'zh',
       { hideProcess: true },
     )
+    expect(runtime.selectionFor('session-1').getSnapshot().active).toBe(false)
 
-    toggle.click()
-    expect(toggle.checked).toBe(false)
+    clickHeaderShare(runtime, fixture.source)
+    const nextToggle = fixture.scroll.querySelector<HTMLInputElement>(
+      '[data-dsh-share-selection-hide-process-input]',
+    )!
+    nextToggle.click()
+    expect(nextToggle.checked).toBe(false)
     expect(window.localStorage.getItem('dsh-share.hide-process')).toBe('false')
 
-    download.click()
+    ;(fixture.scroll.querySelector('[data-dsh-share-export-format="markdown"]') as HTMLButtonElement).click()
     await vi.waitFor(() => expect(downloads.files).toHaveLength(2))
     expect(transcript.createShareMarkdownFromTranscript).toHaveBeenLastCalledWith(
       expect.any(Array),
       'zh',
       { hideProcess: false },
     )
+    expect(runtime.selectionFor('session-1').getSnapshot().active).toBe(false)
     expect(document.querySelector('[data-dsh-share-dialog]')).toBeNull()
 
     runtime.dispose()
@@ -806,20 +812,30 @@ describe('分享按钮运行时', () => {
     addTurn(fixture, 'second', 2)
     addTurn(fixture, 'third', 3)
     const runtime = createShareRuntime(document)
-    clickHeaderShare(runtime, fixture.source)
-    ;(fixture.scroll.querySelector('[data-dsh-share-select-all]') as HTMLButtonElement).click()
-    ;(fixture.scroll.querySelector('[data-turn-id="1"]') as HTMLButtonElement).click()
-    ;(fixture.scroll.querySelector('[data-turn-id="3"]') as HTMLButtonElement).click()
+    const enterWithSelectedTurns = (): {
+      markdownButton: HTMLButtonElement
+      htmlButton: HTMLButtonElement
+      imageButton: HTMLButtonElement
+    } => {
+      clickHeaderShare(runtime, fixture.source)
+      ;(fixture.scroll.querySelector('[data-dsh-share-select-all]') as HTMLButtonElement).click()
+      ;(fixture.scroll.querySelector('[data-turn-id="1"]') as HTMLButtonElement).click()
+      ;(fixture.scroll.querySelector('[data-turn-id="3"]') as HTMLButtonElement).click()
+      return {
+        markdownButton: fixture.scroll.querySelector(
+          '[data-dsh-share-export-format="markdown"]',
+        ) as HTMLButtonElement,
+        htmlButton: fixture.scroll.querySelector(
+          '[data-dsh-share-export-format="html"]',
+        ) as HTMLButtonElement,
+        imageButton: fixture.scroll.querySelector(
+          '[data-dsh-share-export-format="image"]',
+        ) as HTMLButtonElement,
+      }
+    }
 
-    const markdownButton = fixture.scroll.querySelector(
-      '[data-dsh-share-export-format="markdown"]',
-    ) as HTMLButtonElement
-    const htmlButton = fixture.scroll.querySelector(
-      '[data-dsh-share-export-format="html"]',
-    ) as HTMLButtonElement
-    const imageButton = fixture.scroll.querySelector(
-      '[data-dsh-share-export-format="image"]',
-    ) as HTMLButtonElement
+    const first = enterWithSelectedTurns()
+    const { markdownButton } = first
     expect(markdownButton.disabled).toBe(false)
 
     markdownButton.click()
@@ -827,23 +843,26 @@ describe('分享按钮运行时', () => {
     // 只导出勾选的两轮，按会话顺序交给原文链路。
     expect(transcript.fetchTranscript).toHaveBeenCalledWith('session-1', [1, 3], expect.any(AbortSignal))
     expect(downloads.blobs.some(blob => blob.type.startsWith('text/markdown'))).toBe(true)
+    expect(runtime.selectionFor('session-1').getSnapshot().active).toBe(false)
 
     expect(document.querySelector('[role="menu"]')).toBeNull()
-    htmlButton.click()
+    const second = enterWithSelectedTurns()
+    second.htmlButton.click()
     // 归档页生成期间三个格式按钮一起禁用。
-    expect([markdownButton, htmlButton, imageButton].every(button => button.disabled)).toBe(true)
+    expect([second.markdownButton, second.htmlButton, second.imageButton].every(button => button.disabled)).toBe(true)
     await vi.waitFor(() => expect(downloads.files).toContain('dsh-测试对话.html'))
     expect(downloads.blobs.some(blob => blob.type.startsWith('text/html'))).toBe(true)
-    expect([markdownButton, htmlButton, imageButton].every(button => button.disabled)).toBe(false)
+    expect(runtime.selectionFor('session-1').getSnapshot().active).toBe(false)
 
     const screenshot = mockScreenshotRoute(() => pngResponse())
-    imageButton.click()
+    const third = enterWithSelectedTurns()
+    third.imageButton.click()
     // 截图期间三个格式按钮同样一起禁用。
-    expect([markdownButton, htmlButton, imageButton].every(button => button.disabled)).toBe(true)
+    expect([third.markdownButton, third.htmlButton, third.imageButton].every(button => button.disabled)).toBe(true)
     await vi.waitFor(() => expect(downloads.files).toContain('dsh-测试对话.png'))
     expect(downloads.blobs.some(blob => blob.type === 'image/png')).toBe(true)
     expect(screenshot.calls()).toBe(1)
-    expect([markdownButton, htmlButton, imageButton].every(button => button.disabled)).toBe(false)
+    expect(runtime.selectionFor('session-1').getSnapshot().active).toBe(false)
 
     runtime.dispose()
   })
@@ -874,7 +893,8 @@ describe('分享按钮运行时', () => {
     expect(screenshot.sent[0]!.startsWith('<!doctype html>')).toBe(true)
     expect(screenshot.sent[0]).toContain('回答 one')
     expect(downloads.blobs.at(-1)?.type).toBe('image/png')
-    expect(status.textContent).toBe('')
+    expect(status.isConnected).toBe(false)
+    expect(runtime.selectionFor('session-1').getSnapshot().active).toBe(false)
 
     runtime.dispose()
   })
@@ -998,24 +1018,24 @@ describe('分享按钮运行时', () => {
     runtime.dispose()
   })
 
-  it('图片导出同时保留补载提示与资源缺失提示', async () => {
+  it('图片导出遇到缺失资源仍完成并关闭选择栏', async () => {
     const downloads = recordDownloads()
-    mockScreenshotRoute(() => pngResponse())
+    const screenshot = mockScreenshotRoute(() => pngResponse())
     const fixture = createConversation()
     addTurn(fixture, 'one', 1)
-    // 归档链路不认这个协议，图片计入缺失，提示必须和补载提示一起留在状态行。
+    // 归档链路不认这个协议，图片计入缺失，缺失标记必须保留在归档页中。
     const answer = fixture.column.querySelector('[data-chat-flow-kind="assistant-step"] article')!
     const image = document.createElement('img')
     image.setAttribute('src', 'file:///opt/missing.png')
     answer.append(image)
     const runtime = createShareRuntime(document, { history: () => undefined })
     clickHeaderShare(runtime, fixture.source)
-    const status = fixture.scroll.querySelector<HTMLElement>('[data-dsh-share-export-status]')!
 
     ;(fixture.scroll.querySelector('[data-dsh-share-export-format="image"]') as HTMLButtonElement).click()
     await vi.waitFor(() => expect(downloads.files).toEqual(['dsh-测试对话.png']))
-    expect(status.textContent)
-      .toBe('未加载更早的对话：仅导出当前窗口 部分资源无法内嵌，已在归档页中标记。')
+    expect(screenshot.sent[0]).toContain('data-dsh-archive-notice')
+    expect(screenshot.sent[0]).toContain('有 1 项资源未能内嵌')
+    expect(runtime.selectionFor('session-1').getSnapshot().active).toBe(false)
 
     runtime.dispose()
   })
@@ -1260,8 +1280,10 @@ describe('分享按钮运行时', () => {
     ;(fixture.scroll.querySelector('[data-dsh-share-export-format="markdown"]') as HTMLButtonElement).click()
     await vi.waitFor(() => expect(downloads.files).toEqual(['dsh-测试对话.md']))
     expect(transcript.fetchTranscript).toHaveBeenCalledWith('session-1', [2], expect.any(AbortSignal))
+    expect(runtime.selectionFor('session-1').getSnapshot().active).toBe(false)
 
     // 归档页同样只按这一轮采集：唤起记录作为提问座位进入产物，而不是留一个空提问。
+    clickShareAction(button, runtime)
     ;(fixture.scroll.querySelector('[data-dsh-share-export-format="html"]') as HTMLButtonElement).click()
     await vi.waitFor(() => expect(downloads.files).toContain('dsh-测试对话.html'))
     const archive = await lastArchiveHtml(downloads.blobs)
@@ -1477,8 +1499,9 @@ describe('分享按钮运行时', () => {
     expect(loadOlder).toHaveBeenCalledOnce()
     // 补载到的更早轮次按「全选」意图进入已选集合，原文链路拿到整段会话。
     expect(transcript.fetchTranscript).toHaveBeenLastCalledWith('session-1', [1, 2, 3], expect.any(AbortSignal))
-    expect(runtime.selectionFor('session-1').getSnapshot()).toMatchObject({ allSelected: true, count: 3, total: 3 })
+    expect(runtime.selectionFor('session-1').getSnapshot().active).toBe(false)
 
+    clickHeaderShare(runtime, fixture.source)
     const htmlButton = fixture.scroll.querySelector<HTMLButtonElement>('[data-dsh-share-export-format="html"]')!
     htmlButton.click()
     await vi.waitFor(() => expect(downloads.files).toContain('dsh-测试对话.html'))
@@ -1509,15 +1532,18 @@ describe('分享按钮运行时', () => {
     await vi.waitFor(() => expect(downloads.files).toContain('dsh-测试对话.html'))
     expect(loadOlder).not.toHaveBeenCalled()
     expect(await lastArchiveHtml(downloads.blobs)).not.toContain('回答 first')
+    expect(runtime.selectionFor('session-1').getSnapshot().active).toBe(false)
 
+    triggerShareAction(tail, runtime, 'message-2')
     ;(fixture.scroll.querySelector('[data-dsh-share-select-all]') as HTMLButtonElement).click()
-    htmlButton.click()
+    ;(fixture.scroll.querySelector('[data-dsh-share-export-format="html"]') as HTMLButtonElement).click()
     await vi.waitFor(() => expect(downloads.files).toHaveLength(2))
     // 全选只扩展页面上的轮次；范围意图仍是「这一组」，不会去补载更早的历史。
     expect(loadOlder).not.toHaveBeenCalled()
     const html = await lastArchiveHtml(downloads.blobs)
     expect(html).toContain('回答 first')
     expect(html).toContain('回答 second')
+    expect(runtime.selectionFor('session-1').getSnapshot().active).toBe(false)
 
     runtime.dispose()
     window.localStorage.clear()
@@ -1550,7 +1576,7 @@ describe('分享按钮运行时', () => {
     ;(fixture.scroll.querySelector('[data-dsh-share-export-format="html"]') as HTMLButtonElement).click()
     await vi.waitFor(() => expect(downloads.files).toContain('dsh-测试对话.html'))
     expect(loadOlder).toHaveBeenCalledOnce()
-    expect(runtime.selectionFor('session-1').getSnapshot()).toMatchObject({ count: 1, total: 3 })
+    expect(runtime.selectionFor('session-1').getSnapshot().active).toBe(false)
     const html = await lastArchiveHtml(downloads.blobs)
     expect(html).toContain('回答 second')
     expect(html).not.toContain('回答 first')
@@ -1560,20 +1586,18 @@ describe('分享按钮运行时', () => {
     window.localStorage.clear()
   })
 
-  it('会话解析不到时如实提示只导出当前窗口，仍产出文件', async () => {
+  it('会话解析不到时仍导出当前窗口并关闭选择栏', async () => {
     const downloads = recordDownloads()
     window.localStorage.clear()
     const fixture = createConversation()
     addTurn(fixture, 'one', 1)
     const runtime = createShareRuntime(document, { history: () => undefined })
     clickHeaderShare(runtime, fixture.source)
-    const status = fixture.scroll.querySelector<HTMLElement>('[data-dsh-share-export-status]')!
 
     ;(fixture.scroll.querySelector('[data-dsh-share-export-format="html"]') as HTMLButtonElement).click()
     await vi.waitFor(() => expect(downloads.files).toContain('dsh-测试对话.html'))
-    expect(status.textContent).toContain('未加载更早的对话：仅导出当前窗口')
-    expect(status.textContent).not.toContain('失败')
     expect(await lastArchiveHtml(downloads.blobs)).toContain('回答 one')
+    expect(runtime.selectionFor('session-1').getSnapshot().active).toBe(false)
 
     runtime.dispose()
     window.localStorage.clear()
