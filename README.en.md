@@ -72,7 +72,7 @@ Run `corepack pnpm release:check` before a release. See [RELEASING.md](https://g
 
 ## Compatibility
 
-The development baseline is `@deepseek-ai/dsh 0.3.0-alpha.1`, with compatibility declared by `engines.dsh: ^0.3.0-alpha.1` and a runtime dependency range of `^0.3.0-alpha.1`. Share actions use the official `conversation.chat.assistant-actions` and `conversation.session.header.utilities` slots, and do not scan or modify the action bar DOM. Selection mode adds checkboxes through `data-chat-flow-kind` and other stable `data-*` attributes; exports reuse the host CSS Module class names and runtime stylesheets, so they are tied to the current build and may need an update when the conversation structure changes.
+The development baseline is `@deepseek-ai/dsh 0.4.0-alpha.1`, with compatibility declared by `engines.dsh: ^0.4.0-alpha.1` and a runtime dependency range of `^0.4.0-alpha.1`. Share actions use the official `conversation.chat.assistant-actions` and `conversation.session.header.utilities` slots, and do not scan or modify the action bar DOM. Selection mode adds checkboxes through `data-chat-flow-kind` and other stable `data-*` attributes; exports reuse the host CSS Module class names and runtime stylesheets, so they are tied to the current build and may need an update when the conversation structure changes.
 
 ## Known limitations
 
