@@ -662,7 +662,7 @@ describe('分享按钮运行时', () => {
     )]
     const group = document.createElement('div')
     group.dataset.stepProcess = ''
-    group.innerHTML = `<button data-process-toggle>过程</button><div data-step-process-body style="height:${expanded ? 'auto' : '0px'};overflow:hidden"><div data-step-process-content></div></div>`
+    group.innerHTML = `<button data-process-toggle>过程</button><div data-step-process-body${expanded ? '' : ' hidden'}><div data-step-process-content></div></div>`
     parts[0]!.before(group)
     group.querySelector('[data-step-process-content]')!.append(...parts.slice(0, 2))
     const response = parts[2]!
@@ -671,9 +671,16 @@ describe('分享按钮运行时', () => {
       clickHeaderShare(runtime, fixture.source)
       const pair = fixture.scroll.querySelectorAll<HTMLButtonElement>('[data-dsh-share-turn-select]')
       expect(pair).toHaveLength(2)
-      expect(parts[0]?.querySelector(
+      const answerAnchor = expanded ? parts[0] : response
+      expect(answerAnchor?.querySelector(
         ':scope > [data-dsh-share-turn-select][data-dsh-share-turn-select-kind="answer"]',
       )).not.toBeNull()
+      for (const part of parts) {
+        if (part === answerAnchor) continue
+        expect(part.querySelector(
+          ':scope > [data-dsh-share-turn-select][data-dsh-share-turn-select-kind="answer"]',
+        )).toBeNull()
+      }
       expect(fixture.scroll.querySelectorAll('[data-dsh-share-select-content="answer"]')).toHaveLength(3)
       // 分组开关保持原有交互，不把分组标题当作导出内容或可选正文。
       const headerClick = new MouseEvent('click', { bubbles: true, cancelable: true })
@@ -698,6 +705,46 @@ describe('分享按钮运行时', () => {
       expect(fixture.scroll.querySelector('[data-dsh-share-turn-select]')).toBeNull()
       expect(fixture.scroll.querySelector('[data-dsh-share-select-range-root]')).toBeNull()
       expect(group.querySelectorAll('[data-chat-flow-kind]')).toHaveLength(2)
+    } finally {
+      runtime.dispose()
+    }
+  })
+
+  it('过程分组折叠或展开时，回答勾选框跟着第一个可见片段移动', async () => {
+    const fixture = createConversation()
+    addTurn(fixture, 'grouped', 1, true)
+    const parts = [...fixture.column.querySelectorAll<HTMLElement>(
+      '[data-chat-flow-kind="assistant-step"], [data-chat-flow-kind="tool-call"]',
+    )]
+    const group = document.createElement('div')
+    group.dataset.stepProcess = ''
+    group.innerHTML = '<button data-process-toggle>过程</button><div data-step-process-body hidden><div data-step-process-content></div></div>'
+    parts[0]!.before(group)
+    group.querySelector('[data-step-process-content]')!.append(...parts.slice(0, 2))
+    const response = parts[2]!
+    const body = group.querySelector('[data-step-process-body]') as HTMLElement
+    const runtime = createShareRuntime(document)
+    try {
+      clickHeaderShare(runtime, fixture.source)
+      const answerButton = (): HTMLButtonElement | null => fixture.scroll.querySelector<HTMLButtonElement>(
+        '[data-dsh-share-turn-select][data-dsh-share-turn-select-kind="answer"]',
+      )
+      expect(answerButton()?.parentElement).toBe(response)
+
+      body.removeAttribute('hidden')
+      await vi.waitFor(() => expect(answerButton()?.parentElement).toBe(parts[0]))
+      expect(response.querySelector(
+        ':scope > [data-dsh-share-turn-select][data-dsh-share-turn-select-kind="answer"]',
+      )).toBeNull()
+      expect(response.dataset.dshShareSelectRangeRoot).toBeUndefined()
+      expect(parts[0]?.dataset.dshShareSelectRangeRoot).toBe('')
+
+      body.setAttribute('hidden', '')
+      await vi.waitFor(() => expect(answerButton()?.parentElement).toBe(response))
+      expect(parts[0]?.querySelector(
+        ':scope > [data-dsh-share-turn-select][data-dsh-share-turn-select-kind="answer"]',
+      )).toBeNull()
+      expect(answerButton()?.getAttribute('aria-checked')).toBe('true')
     } finally {
       runtime.dispose()
     }

@@ -166,9 +166,11 @@ function isSelectionOwnedNode(node: Node): boolean {
   return Boolean(element?.matches(SELECTION_OWNED_SELECTOR) || element?.closest(SELECTION_OWNED_SELECTOR))
 }
 
-/** 按钮被宿主移出/移入内容节点时必须重新对账，其余自有节点变化不触发整轮扫描。 */
+/** 按钮被宿主移出/移入内容节点或折叠状态变化时必须重新对账，其余自有节点变化不触发整轮扫描。 */
 function mutationNeedsSelectionRefresh(record: MutationRecord): boolean {
   if (isSelectionOwnedNode(record.target)) return false
+  // 宿主折叠过程分组时切换 hidden；回答勾选框要跟着可见片段换位置。
+  if (record.type === 'attributes') return record.attributeName === 'hidden'
   const changedNodes = [...record.addedNodes, ...record.removedNodes]
   return changedNodes.length === 0 || changedNodes.some(node =>
     !isSelectionOwnedNode(node)
@@ -509,16 +511,30 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     turn: SelectableTurn,
     liveButtons: Set<HTMLElement>,
   ): void => {
-    const first = turn.content.answers[0]
-    if (!first) return
-    for (const content of turn.content.answers) attachSelectionContent(turn, content, 'answer')
-    first.dataset.dshShareSelectRangeRoot = ''
-    let button = first.querySelector<HTMLButtonElement>(
-      ':scope > [data-dsh-share-turn-select][data-dsh-share-turn-select-kind="answer"]',
-    )
+    if (turn.content.answers.length === 0) return
+    // 回答可能带着被折叠的过程成员；勾选框挂在第一个当前可见的片段上，
+    // 否则会被折叠容器一起藏掉，只剩最终回答的底色。
+    const anchor = turn.content.answers.find(answer => answer.closest('[hidden]') === null)
+      ?? turn.content.answers[0]!
+    for (const content of turn.content.answers) {
+      attachSelectionContent(turn, content, 'answer')
+      delete content.dataset.dshShareSelectRangeRoot
+    }
+    anchor.dataset.dshShareSelectRangeRoot = ''
+    let button: HTMLButtonElement | undefined
+    for (const content of turn.content.answers) {
+      const existing = content.querySelector<HTMLButtonElement>(
+        ':scope > [data-dsh-share-turn-select][data-dsh-share-turn-select-kind="answer"]',
+      )
+      if (!existing) continue
+      if (content === anchor) button = existing
+      else existing.remove()
+    }
     if (!button) {
       button = createTurnSelectionButton(controller, turn, 'answer')
-      first.prepend(button)
+      anchor.prepend(button)
+    } else if (button.parentElement !== anchor) {
+      anchor.prepend(button)
     }
     button.dataset.turnId = turn.id
     liveButtons.add(button)
@@ -884,7 +900,12 @@ export function createShareRuntime(document: Document, options: InstallOptions =
       controller.observer = new MutationObserverConstructor((records) => {
         if (records.some(mutationNeedsSelectionRefresh)) scheduleRefresh(controller)
       })
-      controller.observer.observe(scroll, { childList: true, subtree: true })
+      controller.observer.observe(scroll, {
+        attributeFilter: ['hidden'],
+        attributes: true,
+        childList: true,
+        subtree: true,
+      })
     }
     preserveScrollPosition(scroll, scrollTop)
   }
