@@ -1,4 +1,5 @@
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store';
+import { type ShareSelectionKind } from './content.ts';
 import { type ShareLocale } from './i18n.ts';
 import { type ShareHistory } from './normalize.ts';
 export interface InstallOptions {
@@ -24,7 +25,7 @@ export interface ShareRuntime {
      */
     enterSelection(sessionId: string, source?: HTMLElement, initialTurn?: number, title?: string): void;
     cancelSelection(sessionId: string): void;
-    toggleSelection(sessionId: string, turnId: string): void;
+    toggleSelection(sessionId: string, turnId: string, kind: ShareSelectionKind): void;
     dispose(): void;
 }
 /** 单轮入口定位不到轮次时的范围标记：只这一组，但没有可预选的轮次。 */

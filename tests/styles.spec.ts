@@ -41,7 +41,7 @@ describe('导出界面主题契约', () => {
     expect(STYLE_TEXT).not.toContain('background: var(--dsw-alias-brand-primary,')
   })
 
-  it('选中态使用可见对勾图标和整组底色标记', () => {
+  it('选中态使用可见对勾图标和内容底色标记', () => {
     expect(STYLE_TEXT).toContain(
       '[data-dsh-share-turn-select][aria-checked="true"] [data-dsh-share-turn-select-box] svg',
     )

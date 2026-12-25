@@ -44,7 +44,7 @@ export function snapshotElements(elements: readonly HTMLElement[]): HTMLElement[
 }
 
 /**
- * 在用户勾选一轮时立即保存消息节点，避免后续滚动加载或视图切换影响导出内容。
+ * 在用户勾选一轮的提问或回答时立即保存消息节点，避免后续滚动加载或视图切换影响导出内容。
  * tail 保留原节点引用，只用于判断会话顺序；真正渲染的问答均使用脱离页面的副本。
  */
 export function snapshotTurnContent(content: TurnContent): TurnContent {

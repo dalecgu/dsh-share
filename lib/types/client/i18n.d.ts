@@ -7,8 +7,10 @@ export interface Translation {
     cancelSelection: string;
     selectAll: string;
     selectedCount(count: number): string;
-    selectTurn: string;
-    unselectTurn: string;
+    selectQuestion: string;
+    unselectQuestion: string;
+    selectAnswer: string;
+    unselectAnswer: string;
     hideProcess: string;
     turnUnavailable: string;
     image: string;

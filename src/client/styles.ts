@@ -81,7 +81,7 @@ div:has([data-dsh-share-button]) > span { order: 2; }
 [data-conversation-scroll][data-dsh-share-selection] [data-dsh-share-select-content] {
   cursor: pointer !important;
 }
-/* 选中整组问答时铺一层浅品牌色；外扩只占宿主最小行距（4px）的一半，不越过组边界。 */
+/* 选中的提问或回答各铺一层浅品牌色；外扩只占宿主最小行距（4px）的一半，不越过内容边界。 */
 [data-conversation-scroll][data-dsh-share-selection] {
   --dsh-share-selected-bg: rgba(77, 107, 254, .10);
   /* 平台的 brand-primary 是近黑/近白前景色，强调色要用 -new-colorprimary-new-color。 */

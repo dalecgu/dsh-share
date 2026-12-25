@@ -1,7 +1,10 @@
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import {
-  selectedTurnsToShareMessages,
-  type SelectedTurn,
+  selectedPartsToShareMessages,
+  selectionKinds,
+  selectionPartId,
+  type SelectedPart,
+  type ShareSelectionKind,
   type ShareMessage,
 } from './content.ts'
 import {
@@ -17,7 +20,11 @@ import { visibleAssistantElements } from './message.ts'
 import { downloadMarkdownFile, downloadHtmlFile, downloadImageFile } from './download.ts'
 import { loadShareSettings, saveShareSettings, type ShareSettings } from './settings.ts'
 import { STYLE_ID, STYLE_TEXT } from './styles.ts'
-import { createShareMarkdownFromTranscript, fetchTranscript } from './transcript.ts'
+import {
+  createShareMarkdownFromTranscript,
+  fetchTranscript,
+  type TranscriptTurn,
+} from './transcript.ts'
 import { requestShareScreenshot, ShareScreenshotError } from './screenshot-request.ts'
 import {
   hydrateHistory,
@@ -52,8 +59,6 @@ export interface ShareSelectionSnapshot {
 interface SelectableTurn {
   content: TurnContent
   id: string
-  /** 本轮第一个输入座位；通知唤起的轮次没有这一座，只有回答勾选框。 */
-  questionAnchor?: HTMLElement
   turn: number
 }
 
@@ -74,10 +79,10 @@ interface SessionSelection extends ObservableSnapshot<ShareSelectionSnapshot> {
   refreshScheduled: boolean
   resizeObserver?: ResizeObserver
   scroll?: HTMLElement
-  selected: Map<string, SelectedTurn>
+  selected: Map<string, SelectedPart>
   selectNewTurns: boolean
   sessionId: string
-  snapshots: Map<string, SelectedTurn>
+  snapshots: Map<string, TurnContent>
   snapshot: ShareSelectionSnapshot
 }
 
@@ -91,7 +96,7 @@ export interface ShareRuntime {
    */
   enterSelection(sessionId: string, source?: HTMLElement, initialTurn?: number, title?: string): void
   cancelSelection(sessionId: string): void
-  toggleSelection(sessionId: string, turnId: string): void
+  toggleSelection(sessionId: string, turnId: string, kind: ShareSelectionKind): void
   dispose(): void
 }
 
@@ -99,18 +104,7 @@ export interface ShareRuntime {
 export const UNRESOLVED_TURN = Number.NaN
 
 function selectableTurns(root: ParentNode): SelectableTurn[] {
-  const turns: SelectableTurn[] = []
-  for (const { content, turn } of findRenderedTurns(root)) {
-    // 可分享的一轮至少要有回答；没有输入座位（通知唤起的轮次、提问被分页卸载）也算完整一轮。
-    if (content.answers.length === 0) continue
-    turns.push({
-      content,
-      id: String(turn),
-      questionAnchor: content.prompts[0],
-      turn,
-    })
-  }
-  return turns.sort((left, right) => left.turn - right.turn)
+  return findRenderedTurns(root).map(({ content, turn }) => ({ content, id: String(turn), turn }))
 }
 
 /** 已渲染的轮次数量：加载一页历史落地时它会增加，用来确认这一页真的到了页面上。 */
@@ -122,11 +116,44 @@ function renderedTurnCount(controller: SessionSelection): number {
  * 采集前的实时快照：归一（展开折叠、补高亮）作用于页面 DOM，
  * 所以导出必须重新克隆当前节点，而不是复用勾选当时的残缺副本。
  */
-function snapshotLiveTurn(controller: SessionSelection, turn: SelectedTurn): SelectedTurn {
-  const live = controller.available.get(turn.id)
+function snapshotLivePart(controller: SessionSelection, part: SelectedPart): SelectedPart {
+  const live = controller.available.get(String(part.turn))
   return live === undefined
-    ? turn
-    : { content: snapshotTurnContent(live.content), id: turn.id, turn: turn.turn }
+    ? part
+    : { ...part, content: snapshotTurnContent(live.content) }
+}
+
+/**
+ * 只保留选中的提问或回答片段，并按保留的轮次重算省略提示。
+ * transcript 侧按轮次返回全部原文，单侧选择在进入排版前完成过滤。
+ */
+function selectTranscriptSegments(
+  turns: readonly TranscriptTurn[],
+  selected: readonly SelectedPart[],
+): TranscriptTurn[] {
+  const rolesByTurn = new Map<number, Set<TranscriptTurn['role']>>()
+  for (const part of selected) {
+    const role: TranscriptTurn['role'] = part.kind === 'question' ? 'user' : 'assistant'
+    const roles = rolesByTurn.get(part.turn) ?? new Set<TranscriptTurn['role']>()
+    roles.add(role)
+    rolesByTurn.set(part.turn, roles)
+  }
+  const result: TranscriptTurn[] = []
+  let previousTurn: number | undefined
+  let currentTurn: number | undefined
+  for (const item of turns) {
+    if (!rolesByTurn.get(item.turn)?.has(item.role)) continue
+    const firstOfTurn = item.turn !== currentTurn
+    const omittedBefore = firstOfTurn && previousTurn !== undefined
+      ? Math.max(0, item.turn - previousTurn - 1)
+      : 0
+    result.push({ ...item, omittedBefore })
+    if (firstOfTurn) {
+      previousTurn = item.turn
+      currentTurn = item.turn
+    }
+  }
+  return result
 }
 
 const SELECTION_OWNED_SELECTOR = [
@@ -255,15 +282,20 @@ export function createShareRuntime(document: Document, options: InstallOptions =
       for (const button of controller.scroll.querySelectorAll<HTMLButtonElement>(
         '[data-dsh-share-turn-select]',
       )) {
-        const id = button.dataset.turnId ?? ''
+        const kind = button.dataset.dshShareTurnSelectKind as ShareSelectionKind
+        const id = selectionPartId(button.dataset.turnId ?? '', kind)
         const selected = controller.selected.has(id)
         button.setAttribute('aria-checked', String(selected))
-        button.ariaLabel = selected ? t(currentLocale()).unselectTurn : t(currentLocale()).selectTurn
+        button.ariaLabel = kind === 'question'
+          ? (selected ? strings.unselectQuestion : strings.selectQuestion)
+          : (selected ? strings.unselectAnswer : strings.selectAnswer)
       }
       for (const content of controller.scroll.querySelectorAll<HTMLElement>(
         '[data-dsh-share-select-content]',
       )) {
-        const selected = controller.selected.has(content.dataset.dshShareSelectTurnId ?? '')
+        const kind = content.dataset.dshShareSelectContent as ShareSelectionKind
+        const id = selectionPartId(content.dataset.dshShareSelectTurnId ?? '', kind)
+        const selected = controller.selected.has(id)
         if (selected) content.dataset.dshShareSelected = ''
         else delete content.dataset.dshShareSelected
       }
@@ -300,7 +332,8 @@ export function createShareRuntime(document: Document, options: InstallOptions =
   }
 
   const publishSelection = (controller: SessionSelection, active: boolean): void => {
-    const total = controller.available.size
+    const total = [...controller.available.values()]
+      .reduce((sum, turn) => sum + selectionKinds(turn.content).length, 0)
     controller.snapshot = {
       active,
       allSelected: total > 0 && controller.selected.size === total,
@@ -375,25 +408,26 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     unsubscribeSelectionLocaleIfIdle()
   }
 
-  const snapshotTurn = (controller: SessionSelection, turn: SelectableTurn): SelectedTurn => {
+  const snapshotTurn = (controller: SessionSelection, turn: SelectableTurn): TurnContent => {
     const existing = controller.snapshots.get(turn.id)
     if (existing) return existing
-    const snapshot: SelectedTurn = {
-      content: snapshotTurnContent(turn.content),
-      id: turn.id,
-      turn: turn.turn,
-    }
+    const snapshot = snapshotTurnContent(turn.content)
     controller.snapshots.set(turn.id, snapshot)
     return snapshot
   }
 
-  const toggleSelection = (controller: SessionSelection, turnId: string): void => {
+  const selectPart = (controller: SessionSelection, turn: SelectableTurn, kind: ShareSelectionKind): void => {
+    const id = selectionPartId(turn.turn, kind)
+    controller.selected.set(id, { content: snapshotTurn(controller, turn), id, kind, turn: turn.turn })
+  }
+
+  const togglePart = (controller: SessionSelection, turn: SelectableTurn, kind: ShareSelectionKind): void => {
     if (!controller.snapshot.active) return
-    const turn = controller.available.get(turnId)
-    if (!turn) return
+    if (!selectionKinds(turn.content).includes(kind)) return
     controller.selectNewTurns = false
-    if (controller.selected.has(turnId)) controller.selected.delete(turnId)
-    else controller.selected.set(turnId, snapshotTurn(controller, turn))
+    const id = selectionPartId(turn.turn, kind)
+    if (controller.selected.has(id)) controller.selected.delete(id)
+    else selectPart(controller, turn, kind)
     publishSelection(controller, true)
   }
 
@@ -402,9 +436,14 @@ export function createShareRuntime(document: Document, options: InstallOptions =
       controller.selected.clear()
       controller.selectNewTurns = false
     } else {
-      controller.selected = new Map(
-        [...controller.available.values()].map(turn => [turn.id, snapshotTurn(controller, turn)]),
-      )
+      const selected = new Map<string, SelectedPart>()
+      for (const turn of controller.available.values()) {
+        for (const kind of selectionKinds(turn.content)) {
+          const id = selectionPartId(turn.turn, kind)
+          selected.set(id, { content: snapshotTurn(controller, turn), id, kind, turn: turn.turn })
+        }
+      }
+      controller.selected = selected
       controller.selectNewTurns = true
     }
     publishSelection(controller, true)
@@ -426,7 +465,7 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     button.addEventListener('click', (event) => {
       event.preventDefault()
       event.stopPropagation()
-      toggleSelection(controller, button.dataset.turnId ?? '')
+      togglePart(controller, turn, kind)
     })
     return button
   }
@@ -445,8 +484,8 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     turn: SelectableTurn,
     liveButtons: Set<HTMLElement>,
   ): void => {
-    const anchor = turn.questionAnchor
-    // 通知唤起的轮次没有提问座位，只挂回答勾选框。
+    const anchor = turn.content.prompts[0]
+    // 分页卸载过提问的轮次只剩回答，只挂回答勾选框。
     if (anchor === undefined) return
     anchor.dataset.dshShareSelectAnchor = ''
     attachSelectionContent(turn, anchor, 'question')
@@ -499,13 +538,19 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     if (!scroll || !controller.snapshot.active) return
     const previous = controller.available
     const available = new Map<string, SelectableTurn>()
+    const previousParts = new Set<string>()
+    for (const turn of previous.values()) {
+      for (const kind of selectionKinds(turn.content)) previousParts.add(selectionPartId(turn.turn, kind))
+    }
     // 按当前渲染轮次对账，清掉宿主 React 复用或移动后留下的孤立按钮。
     const liveButtons = new Set<HTMLElement>()
     for (const turn of selectableTurns(scroll)) {
-      const isNew = !previous.has(turn.id)
       available.set(turn.id, turn)
-      if (isNew && controller.selectNewTurns) {
-        controller.selected.set(turn.id, snapshotTurn(controller, turn))
+      if (controller.selectNewTurns) {
+        for (const kind of selectionKinds(turn.content)) {
+          const id = selectionPartId(turn.turn, kind)
+          if (!previousParts.has(id)) selectPart(controller, turn, kind)
+        }
       }
       attachSelectionButtons(controller, turn, liveButtons)
     }
@@ -530,11 +575,10 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     const scroll = controller.scroll
     if (scroll === undefined) return undefined
     const content = findTurnContentForTurn(scroll, initialTurn)
-    if (content === undefined || content.answers.length === 0) return undefined
+    if (content === undefined) return undefined
     const turn: SelectableTurn = {
       content,
       id: String(initialTurn),
-      questionAnchor: content.prompts[0],
       turn: initialTurn,
     }
     controller.available.set(turn.id, turn)
@@ -544,7 +588,7 @@ export function createShareRuntime(document: Document, options: InstallOptions =
   }
 
   /**
-   * 单轮入口只预选这一组：`available` 里没有就按当前 DOM 现算一次；
+   * 单轮入口预选这一轮的提问和回答：`available` 里没有就按当前 DOM 现算一次；
    * 仍定位不到时把缺失写进状态行，既不静默不选，也不退回整段选择。
    */
   const preselectTurn = (controller: SessionSelection, initialTurn: number): void => {
@@ -559,7 +603,7 @@ export function createShareRuntime(document: Document, options: InstallOptions =
       })
       return
     }
-    controller.selected.set(turn.id, snapshotTurn(controller, turn))
+    for (const kind of selectionKinds(turn.content)) selectPart(controller, turn, kind)
   }
 
   const createSelectionFooter = (controller: SessionSelection): HTMLElement => {
@@ -682,7 +726,7 @@ export function createShareRuntime(document: Document, options: InstallOptions =
 
     /** 把选中内容补成「完整、展开、已高亮」，返回采集后还原宿主状态的还原器。 */
     const normalizeForArchive = async (
-      selected: readonly SelectedTurn[],
+      selected: readonly SelectedPart[],
       settings: ShareSettings,
       copy: Translation,
       signal: AbortSignal,
@@ -690,11 +734,12 @@ export function createShareRuntime(document: Document, options: InstallOptions =
       const scroll = controller.scroll
       if (!scroll) return undefined
       // 归一只碰归档页真正会搬的节点：「不展示过程」时过程成员不进冻结态。
-      const roots = selected.flatMap((turn) => {
-        const live = controller.available.get(turn.id)
-        return live === undefined
-          ? []
-          : [...live.content.prompts, ...visibleAssistantElements(live.content.answers, settings.hideProcess)]
+      const roots = selected.flatMap((part) => {
+        const live = controller.available.get(String(part.turn))
+        if (live === undefined) return []
+        return part.kind === 'question'
+          ? live.content.prompts
+          : visibleAssistantElements(live.content.answers, settings.hideProcess)
       })
       if (roots.length === 0) return undefined
       exportStatus.textContent = copy.archiveNormalizing
@@ -703,11 +748,11 @@ export function createShareRuntime(document: Document, options: InstallOptions =
 
     /** 采集用的消息：从归一后的实时 DOM 重新克隆，采完立刻还原宿主状态。 */
     const archiveMessages = (
-      selected: readonly SelectedTurn[],
+      selected: readonly SelectedPart[],
       normalization: ArchiveNormalization | undefined,
     ): ShareMessage[] => {
       try {
-        return selectedTurnsToShareMessages(selected.map(turn => snapshotLiveTurn(controller, turn)))
+        return selectedPartsToShareMessages(selected.map(part => snapshotLivePart(controller, part)))
       } finally {
         normalization?.restore()
       }
@@ -736,9 +781,14 @@ export function createShareRuntime(document: Document, options: InstallOptions =
         const selected = [...controller.selected.values()].sort((left, right) => left.turn - right.turn)
         if (!selected.length) throw new Error('没有选中任何对话')
         if (format === 'markdown') {
-          const turns = await fetchTranscript(controller.sessionId, selected.map(item => item.turn), abort.signal)
+          const turns = await fetchTranscript(
+            controller.sessionId,
+            [...new Set(selected.map(item => item.turn))],
+            abort.signal,
+          )
           if (!footer.isConnected) return
-          const markdown = createShareMarkdownFromTranscript(turns, locale, settings)
+          const segments = selectTranscriptSegments(turns, selected)
+          const markdown = createShareMarkdownFromTranscript(segments, locale, settings)
           if (!markdown) throw new Error('会话原文为空，无法生成 Markdown')
           downloadMarkdownFile(document, markdown, title)
           resetSelection(controller)
@@ -808,9 +858,13 @@ export function createShareRuntime(document: Document, options: InstallOptions =
       if (target.closest('[data-dsh-share-turn-select]')) return
       const content = target.closest<HTMLElement>('[data-dsh-share-select-content]')
       if (!content || !scroll.contains(content)) return
+      const kind = content.dataset.dshShareSelectContent
+      if (kind !== 'question' && kind !== 'answer') return
+      const turn = controller.available.get(content.dataset.dshShareSelectTurnId ?? '')
+      if (!turn) return
       event.preventDefault()
       event.stopPropagation()
-      toggleSelection(controller, content.dataset.dshShareSelectTurnId ?? '')
+      togglePart(controller, turn, kind)
     }
     scroll.addEventListener('click', controller.contentClickHandler)
     const ResizeObserverConstructor = document.defaultView?.ResizeObserver
@@ -844,7 +898,11 @@ export function createShareRuntime(document: Document, options: InstallOptions =
     cancelSelection: (sessionId) => {
       resetSelection(selectionFor(sessionId))
     },
-    toggleSelection: (sessionId, turnId) => toggleSelection(selectionFor(sessionId), turnId),
+    toggleSelection: (sessionId, turnId, kind) => {
+      const controller = selectionFor(sessionId)
+      const turn = controller.available.get(turnId)
+      if (turn) togglePart(controller, turn, kind)
+    },
     dispose: () => {
       if (disposed) return
       disposed = true

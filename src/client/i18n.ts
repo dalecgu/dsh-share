@@ -11,8 +11,10 @@ export interface Translation {
   cancelSelection: string
   selectAll: string
   selectedCount(count: number): string
-  selectTurn: string
-  unselectTurn: string
+  selectQuestion: string
+  unselectQuestion: string
+  selectAnswer: string
+  unselectAnswer: string
   hideProcess: string
   turnUnavailable: string
   image: string
@@ -38,9 +40,11 @@ export function t(locale: ShareLocale): Translation {
       shareConversation: '分享对话',
       cancelSelection: '取消',
       selectAll: '全选',
-      selectedCount: count => `已选择 ${count} 组对话`,
-      selectTurn: '选择这组对话',
-      unselectTurn: '取消选择这组对话',
+      selectedCount: count => `已选择 ${count} 项`,
+      selectQuestion: '选择提问',
+      unselectQuestion: '取消选择提问',
+      selectAnswer: '选择回答',
+      unselectAnswer: '取消选择回答',
       hideProcess: '不展示过程',
       turnUnavailable: '未定位到这一轮对话：请改用会话入口分享整段',
       image: '图片',
@@ -61,9 +65,11 @@ export function t(locale: ShareLocale): Translation {
     shareConversation: 'Share conversation',
     cancelSelection: 'Cancel',
     selectAll: 'Select all',
-    selectedCount: count => `${count} conversation ${count === 1 ? 'group' : 'groups'} selected`,
-    selectTurn: 'Select this conversation group',
-    unselectTurn: 'Unselect this conversation group',
+    selectedCount: count => `${count} ${count === 1 ? 'item' : 'items'} selected`,
+    selectQuestion: 'Select question',
+    unselectQuestion: 'Unselect question',
+    selectAnswer: 'Select answer',
+    unselectAnswer: 'Unselect answer',
     hideProcess: 'Hide process',
     turnUnavailable: 'Could not locate this turn: share the whole conversation from the header instead',
     image: 'Image',

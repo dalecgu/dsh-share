@@ -4,16 +4,16 @@
 
 Export selected DSH Q&As as Markdown, a standalone HTML file, or an image.
 
-Multi-select Q&As with the same interaction and experience as the DeepSeek web app.
+Multi-select follows the selection pattern of the DeepSeek web app.
 
 ![dsh-share multi-turn Q&A selection](./assets/readme/share-selection.en.webp)
 
 ## Features
 
-- Enters Q&A selection from the top-right action, with all groups selected by default
+- Enters Q&A selection from the top-right action, with everything selected by default
 - The share action below any turn opens the same selection mode with only that Q&A preselected
-- Shows linked checkboxes beside both the question and answer, lets you click content to select a group, and supports non-contiguous selection
-- Selected checkboxes show a checkmark and the whole Q&A group gets a tinted background; the X button at the far right exits selection
+- Shows independent checkboxes beside the question and answer, lets you select or clear each side separately, and supports non-contiguous selection
+- Selected checkboxes show a checkmark and each selected question or answer gets its own tinted background; the X button at the far right exits selection
 - Keeps each checkbox fixed at the start of its question or answer instead of drifting into the middle of long content
 - Click the Markdown, HTML, or Image button at the right of the bottom bar to export that format directly; a successful export exits selection automatically
 - Downloads use `dsh-conversation title`; invalid filename characters are sanitized, long titles are shortened, and a timestamp is used when no title is available
